@@ -6,3 +6,6 @@ langchain-text-splitters
 pypdf
 faiss-cpu
 python-dotenv
+fastapi
+uvicorn[standard]
+python-multipart

@@ -2,3 +2,5 @@ venv/
 .env
 __pycache__/
 vectorstore/
+frontend/node_modules/
+frontend/dist/

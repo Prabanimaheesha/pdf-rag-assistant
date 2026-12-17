@@ -1,0 +1,421 @@
+"""DocMind FastAPI backend exposing isolated multi-project PDF RAG endpoints."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from src.config import EMBEDDING_MODEL, LLM_MODEL, LLM_THINKING_LEVEL, TOP_K
+from src.rag_chain import (
+    create_chat_model,
+    create_embeddings,
+    load_vectorstore,
+    prepare_rag_stream,
+    vectorstore_exists,
+)
+from src.workspace_manager import (
+    add_pdfs_to_project,
+    clear_chat_history,
+    create_project,
+    delete_project,
+    get_project,
+    get_project_faiss_dir,
+    list_projects,
+    load_chat_history,
+    remove_pdf_from_project,
+    save_chat_history,
+)
+
+app = FastAPI(
+    title="DocMind API",
+    version="1.0.0",
+    description="FastAPI backend for DocMind multi-project PDF RAG assistant.",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ===== Thread-safe In-Memory Resource Caching =====
+_cache_lock = threading.RLock()
+_embeddings_client: Any | None = None
+_chat_client: Any | None = None
+_vectorstore_cache: dict[tuple[str, int], Any] = {}
+
+
+def get_embeddings_client() -> Any:
+    """Return a cached Gemini embeddings client."""
+    global _embeddings_client
+    with _cache_lock:
+        if _embeddings_client is None:
+            _embeddings_client = create_embeddings(model_name=EMBEDDING_MODEL)
+        return _embeddings_client
+
+
+def get_chat_client() -> Any:
+    """Return a cached Gemini chat client."""
+    global _chat_client
+    with _cache_lock:
+        if _chat_client is None:
+            _chat_client = create_chat_model(
+                model_name=LLM_MODEL,
+                thinking_level=LLM_THINKING_LEVEL,
+            )
+        return _chat_client
+
+
+def get_cached_vectorstore(project_id: str, index_version: int) -> Any | None:
+    """Return an isolated project's loaded FAISS vectorstore keyed by ``(project_id, index_version)``."""
+    cache_key = (project_id, index_version)
+    with _cache_lock:
+        if cache_key in _vectorstore_cache:
+            return _vectorstore_cache[cache_key]
+
+    faiss_dir = get_project_faiss_dir(project_id)
+    if not vectorstore_exists(str(faiss_dir)):
+        return None
+
+    store = load_vectorstore(
+        vectorstore_dir=str(faiss_dir),
+        embeddings=get_embeddings_client(),
+    )
+
+    with _cache_lock:
+        stale_keys = [
+            key
+            for key in _vectorstore_cache
+            if key[0] == project_id and key != cache_key
+        ]
+        for stale_key in stale_keys:
+            _vectorstore_cache.pop(stale_key, None)
+        _vectorstore_cache[cache_key] = store
+    return store
+
+
+def evict_project_cache(project_id: str) -> None:
+    """Remove all cached FAISS vectorstore entries belonging to ``project_id``."""
+    with _cache_lock:
+        keys_to_remove = [key for key in _vectorstore_cache if key[0] == project_id]
+        for key in keys_to_remove:
+            _vectorstore_cache.pop(key, None)
+
+
+def clear_all_caches() -> None:
+    """Clear all in-memory clients and cached vectorstores (primarily for testing)."""
+    global _embeddings_client, _chat_client
+    with _cache_lock:
+        _embeddings_client = None
+        _chat_client = None
+        _vectorstore_cache.clear()
+
+
+# ===== Request Schemas =====
+class CreateProjectRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+
+
+class ChatStreamRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+
+
+# ===== Helpers =====
+def _sse_event(payload: dict[str, Any]) -> str:
+    """Format a JSON payload as a Server-Sent Event frame."""
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _friendly_error_message(exc: Exception) -> str:
+    """Translate backend errors into clean, user-friendly messages."""
+    lower = str(exc).lower()
+    if "no extractable text" in lower or "scanned" in lower:
+        return (
+            "We couldn't find readable text in that PDF. "
+            "It appears to be a scanned image or empty file."
+        )
+    if "corrupted" in lower or "encrypted" in lower or "failed to parse" in lower:
+        return (
+            "We couldn't open that PDF. Please verify that it isn't "
+            "damaged or password-protected."
+        )
+    return str(exc) or "An unexpected error occurred."
+
+
+# ===== Health Endpoint =====
+@app.get("/api/health")
+def health_check() -> dict[str, str]:
+    """Return service health metadata."""
+    return {"status": "ok", "app": "DocMind"}
+
+
+# ===== Project Endpoints =====
+@app.get("/api/projects")
+def api_list_projects() -> list[dict[str, Any]]:
+    """List all local projects with their metadata."""
+    return list_projects()
+
+
+@app.post("/api/projects", status_code=status.HTTP_201_CREATED)
+def api_create_project(payload: CreateProjectRequest) -> dict[str, Any]:
+    """Create a new isolated project workspace."""
+    try:
+        return create_project(payload.name)
+    except ValueError as exc:
+        code = (
+            status.HTTP_409_CONFLICT
+            if "already exists" in str(exc).lower()
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
+@app.delete("/api/projects/{project_id}")
+def api_delete_project(project_id: str) -> dict[str, str]:
+    """Delete a project and evict its cached index."""
+    try:
+        delete_project(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    evict_project_cache(project_id)
+    return {"status": "deleted", "id": project_id}
+
+
+# ===== Project PDF Endpoints =====
+@app.post("/api/projects/{project_id}/pdfs")
+async def api_upload_pdfs(
+    project_id: str,
+    files: list[UploadFile] = File(...),
+) -> dict[str, Any]:
+    """Upload and index one or more PDF files into a project's isolated store."""
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload at least one PDF file.",
+        )
+
+    staged_uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        filename = Path(upload.filename or "").name
+        if not filename:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file is missing a filename.",
+            )
+        raw_bytes = await upload.read()
+        staged_uploads.append((filename, raw_bytes))
+
+    try:
+        outcome = await run_in_threadpool(
+            add_pdfs_to_project,
+            project_id,
+            staged_uploads,
+            embeddings=get_embeddings_client(),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_friendly_error_message(exc),
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=_friendly_error_message(exc),
+        ) from exc
+
+    evict_project_cache(project_id)
+    project_meta = dict(outcome["project"])
+    project_meta["added_files"] = outcome.get("added_files", [])
+    project_meta["skipped_files"] = outcome.get("skipped_files", [])
+    return project_meta
+
+
+@app.delete("/api/projects/{project_id}/pdfs/{filename}")
+async def api_remove_pdf(project_id: str, filename: str) -> dict[str, Any]:
+    """Remove a PDF from a project, rebuild or clear its index, and return updated metadata."""
+    try:
+        updated_project = await run_in_threadpool(
+            remove_pdf_from_project,
+            project_id,
+            filename,
+            embeddings=get_embeddings_client(),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=_friendly_error_message(exc),
+        ) from exc
+
+    evict_project_cache(project_id)
+    return updated_project
+
+
+# ===== Project Chat History Endpoints =====
+@app.get("/api/projects/{project_id}/chat")
+def api_get_chat_history(project_id: str) -> list[dict[str, Any]]:
+    """Return saved chat history messages for ``project_id``."""
+    try:
+        return load_chat_history(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@app.delete("/api/projects/{project_id}/chat")
+def api_clear_chat_history(project_id: str) -> dict[str, str]:
+    """Clear saved chat history for ``project_id``."""
+    try:
+        clear_chat_history(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return {"status": "cleared", "project_id": project_id}
+
+
+# ===== Live SSE Streaming Chat Endpoint =====
+@app.post("/api/projects/{project_id}/chat/stream")
+def api_chat_stream(
+    project_id: str,
+    payload: ChatStreamRequest,
+) -> StreamingResponse:
+    """Stream grounded Gemini answer tokens and citations via Server-Sent Events."""
+    cleaned_question = payload.question.strip()
+    if not cleaned_question:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Question must not be empty.",
+        )
+
+    try:
+        project = get_project(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if not project.get("pdfs"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upload at least one PDF to this project before asking questions.",
+        )
+
+    index_version = int(project.get("index_version", 0))
+    faiss_dir = get_project_faiss_dir(project_id)
+
+    def event_generator() -> Iterator[str]:
+        answer_parts: list[str] = []
+        try:
+            store = get_cached_vectorstore(project_id, index_version)
+            if store is None:
+                yield _sse_event(
+                    {
+                        "type": "error",
+                        "message": "No indexed PDFs were found for this project.",
+                    }
+                )
+                return
+
+            token_stream, sources = prepare_rag_stream(
+                question=cleaned_question,
+                vectorstore_dir=str(faiss_dir),
+                top_k=TOP_K,
+                vectorstore=store,
+                llm=get_chat_client(),
+                embeddings=get_embeddings_client(),
+            )
+
+            for chunk in token_stream:
+                answer_parts.append(chunk)
+                yield _sse_event({"type": "token", "content": chunk})
+
+            yield _sse_event({"type": "sources", "sources": sources})
+
+            final_answer = "".join(answer_parts).strip()
+            history = load_chat_history(project_id)
+            history.append({"role": "user", "content": cleaned_question})
+            history.append(
+                {
+                    "role": "assistant",
+                    "content": final_answer,
+                    "sources": sources,
+                }
+            )
+            save_chat_history(project_id, history)
+
+            yield _sse_event({"type": "done"})
+        except Exception as exc:
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "message": _friendly_error_message(exc),
+                }
+            )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
