@@ -33,3 +33,42 @@ pdf-rag-assistant/
 ├── .gitignore
 ├── requirements.txt
 └── SRS.md
+```
+## 4. Phased Implementation Plan
+
+### Phase 1: Configuration & Ingestion Pipeline (src/config.py, src/ingest.py)
+- Create `src/__init__.py`, `src/config.py`, and `src/ingest.py`.
+- `src/config.py`:
+  - Load `.env` using `python-dotenv`.
+  - Validate `GOOGLE_API_KEY` exists (raise a clear error message if missing).
+  - Centralize settings: `CHUNK_SIZE = 1000`, `CHUNK_OVERLAP = 200`, `TOP_K = 4`, `VECTORSTORE_DIR = "vectorstore"`, `EMBEDDING_MODEL = "models/gemini-embedding-001"`, and `LLM_MODEL = "gemini-2.5-flash"`.
+- `src/ingest.py`:
+  - Function `load_pdfs(file_paths: list[str])`: Load PDFs via `PyPDFLoader`, preserve clean filename (`source`) and page numbers (`page`), and raise a helpful error if a PDF has no extractable text (e.g., scanned image PDF).
+  - Function `split_documents(documents)`: Use `RecursiveCharacterTextSplitter` with configured chunk size and overlap.
+  - Function `create_vectorstore(chunks, save_path)`: Embed chunks via `GoogleGenerativeAIEmbeddings`, build a FAISS index, and save locally to `vectorstore/`.
+  - Wrapper function `ingest_pdfs(file_paths: list[str]) -> dict`: Runs the full pipeline and returns summary stats (`files_processed`, `total_pages`, `total_chunks`).
+
+### Phase 2: Retrieval & Grounded Generation (src/rag_chain.py)
+- Load the saved FAISS index from `vectorstore/` (`allow_dangerous_deserialization=True`).
+- Retrieve top-`k` relevant chunks for a user query using similarity search.
+- Construct a strict Anti-Hallucination System Prompt:
+  - Answer ONLY using the retrieved PDF context.
+  - If the answer is not found in the context, respond clearly: "I could not find that information in the uploaded document(s)."
+  - Support answering in the same language as the user's question when appropriate.
+- Invoke `ChatGoogleGenerativeAI` (`temperature=0.2`).
+- Return a structured dictionary containing:
+  - `"answer"`: string response from Gemini.
+  - `"sources"`: list of dicts, each with `"source"` (filename string), `"page"` (1-based page int), and `"snippet"` (text excerpt string).
+
+### Phase 3: Streamlit Chat UI (app.py)
+- Configure page title (`PDF RAG Assistant`), icon, and wide layout with a clean dark-friendly aesthetic.
+- Sidebar:
+  - Multi-PDF uploader (`accept_multiple_files=True`, `type=["pdf"]`).
+  - "Process PDFs" button: Saves uploaded files temporarily, runs `ingest_pdfs()`, shows progress spinner and summary metrics (pages & chunks indexed).
+  - "Clear Chat" button to reset conversation history.
+  - Display list of currently indexed documents.
+- Main Chat Interface:
+  - Maintain conversation state in `st.session_state.messages`.
+  - Render chat bubbles with `st.chat_message` and input box with `st.chat_input`.
+  - Under each assistant response, display an expandable "Sources & Citations" (`st.expander`) showing each source filename, page number, and text snippet.
+  - Show a friendly prompt asking the user to upload and process a PDF first if no vectorstore exists yet.
