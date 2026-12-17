@@ -136,6 +136,8 @@ def split_documents(
 def create_vectorstore(
     chunks: list[Document],
     save_path: str = VECTORSTORE_DIR,
+    vectorstore_dir: str | None = None,
+    embeddings: GoogleGenerativeAIEmbeddings | None = None,
 ) -> FAISS:
     """Embed document chunks with Gemini embeddings, build a FAISS index, and save it locally.
 
@@ -143,6 +145,9 @@ def create_vectorstore(
         chunks: Chunked ``Document`` objects to index.
         save_path: Local directory where the FAISS index files will be persisted.
             Defaults to ``VECTORSTORE_DIR``.
+        vectorstore_dir: Optional alias for ``save_path``. When provided, takes
+            precedence over ``save_path``.
+        embeddings: Optional pre-initialized ``GoogleGenerativeAIEmbeddings`` client.
 
     Returns:
         The constructed ``FAISS`` vector store instance.
@@ -154,19 +159,23 @@ def create_vectorstore(
     if not chunks:
         raise ValueError("Cannot create a vector store from an empty list of chunks.")
 
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model=EMBEDDING_MODEL,
-        google_api_key=GOOGLE_API_KEY,
+    embedding_client = (
+        embeddings
+        if embeddings is not None
+        else GoogleGenerativeAIEmbeddings(
+            model=EMBEDDING_MODEL,
+            google_api_key=GOOGLE_API_KEY,
+        )
     )
 
     try:
-        vectorstore = FAISS.from_documents(chunks, embeddings)
+        vectorstore = FAISS.from_documents(chunks, embedding_client)
     except Exception as exc:
         raise RuntimeError(
             f"Failed to embed document chunks and build FAISS index: {exc}"
         ) from exc
 
-    target_dir = Path(save_path)
+    target_dir = Path(vectorstore_dir if vectorstore_dir is not None else save_path)
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
         vectorstore.save_local(str(target_dir))
@@ -181,6 +190,8 @@ def create_vectorstore(
 def ingest_pdfs(
     file_paths: list[str],
     save_path: str = VECTORSTORE_DIR,
+    vectorstore_dir: str | None = None,
+    embeddings: GoogleGenerativeAIEmbeddings | None = None,
 ) -> dict[str, int]:
     """Run the end-to-end PDF ingestion pipeline and persist the FAISS vector store.
 
@@ -188,6 +199,9 @@ def ingest_pdfs(
         file_paths: List of filesystem paths to PDF files to ingest.
         save_path: Local directory where the FAISS index will be saved.
             Defaults to ``VECTORSTORE_DIR``.
+        vectorstore_dir: Optional alias for ``save_path``. When provided, takes
+            precedence over ``save_path``.
+        embeddings: Optional pre-initialized ``GoogleGenerativeAIEmbeddings`` client.
 
     Returns:
         Summary statistics dictionary with keys:
@@ -195,7 +209,12 @@ def ingest_pdfs(
     """
     documents = load_pdfs(file_paths)
     chunks = split_documents(documents)
-    create_vectorstore(chunks, save_path=save_path)
+    target_dir = vectorstore_dir if vectorstore_dir is not None else save_path
+    create_vectorstore(
+        chunks,
+        save_path=target_dir,
+        embeddings=embeddings,
+    )
 
     return {
         "files_processed": len(file_paths),

@@ -1,9 +1,8 @@
-"""ChatGPT & Gemini-inspired Streamlit Chat UI for the PDF RAG Assistant."""
+"""ChatGPT Projects & Gemini-inspired Streamlit UI for the PDF RAG Assistant."""
 
 from __future__ import annotations
 
 import html
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +34,8 @@ CUSTOM_CSS = """
     --border-subtle: #333537;
     --accent: #8AB4F8;
     --accent-soft: rgba(138, 180, 248, 0.14);
+    --danger-soft: rgba(242, 139, 130, 0.16);
+    --danger-text: #F28B82;
 }
 
 html, body, [data-testid="stAppViewContainer"], .stApp {
@@ -58,7 +59,6 @@ footer,
     background: transparent !important;
 }
 
-/* Keep sidebar expand/collapse button clearly visible */
 [data-testid="collapsedControl"],
 [data-testid="stExpandSidebarButton"],
 [data-testid="stSidebarCollapseButton"] {
@@ -70,7 +70,7 @@ footer,
 .main .block-container {
     max-width: 780px !important;
     margin: 0 auto !important;
-    padding-top: 2rem !important;
+    padding-top: 1.5rem !important;
     padding-bottom: 6.5rem !important;
     padding-left: 1.25rem !important;
     padding-right: 1.25rem !important;
@@ -83,7 +83,7 @@ footer,
 }
 
 [data-testid="stSidebar"] > div:first-child {
-    padding-top: 1.25rem;
+    padding-top: 1.15rem;
 }
 
 [data-testid="stSidebar"] .stMarkdown,
@@ -93,8 +93,8 @@ footer,
     color: var(--text-primary);
 }
 
-/* Sidebar primary "+ New Chat" button */
-[data-testid="stSidebar"] .stButton > button {
+/* "+ New Project" popover button */
+[data-testid="stSidebar"] [data-testid="stPopover"] > button {
     background-color: var(--bg-hover) !important;
     color: var(--text-primary) !important;
     border: 1px solid var(--border-subtle) !important;
@@ -105,9 +105,61 @@ footer,
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-[data-testid="stSidebar"] .stButton > button:hover {
+[data-testid="stSidebar"] [data-testid="stPopover"] > button:hover {
     background-color: #323437 !important;
     border-color: #4A4D51 !important;
+}
+
+/* Popover panel styling */
+[data-testid="stPopoverBody"] {
+    background-color: var(--bg-surface) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: 14px !important;
+}
+
+/* Sidebar project selector & action buttons */
+[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+    background-color: var(--bg-hover) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid rgba(138, 180, 248, 0.45) !important;
+    border-radius: 11px !important;
+    padding: 0.42rem 0.72rem !important;
+    font-weight: 550 !important;
+    font-size: 0.88rem !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+}
+
+[data-testid="stSidebar"] .stButton > button[kind="secondary"] {
+    background-color: transparent !important;
+    color: var(--text-primary) !important;
+    border: 1px solid transparent !important;
+    border-radius: 11px !important;
+    padding: 0.42rem 0.72rem !important;
+    font-weight: 450 !important;
+    font-size: 0.88rem !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+[data-testid="stSidebar"] .stButton > button[kind="secondary"]:hover {
+    background-color: var(--bg-hover) !important;
+    border-color: var(--border-subtle) !important;
+}
+
+/* Compact icon/remove buttons inside sidebar columns */
+[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stColumn"]:last-child .stButton > button {
+    justify-content: center !important;
+    padding: 0.35rem 0.35rem !important;
+    color: var(--text-muted) !important;
+    min-height: 2rem !important;
+}
+
+[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] [data-testid="stColumn"]:last-child .stButton > button:hover {
+    background-color: var(--danger-soft) !important;
+    border-color: transparent !important;
+    color: var(--danger-text) !important;
 }
 
 /* Sidebar file uploader */
@@ -115,7 +167,7 @@ footer,
     background-color: var(--bg-main) !important;
     border: 1px dashed var(--border-subtle) !important;
     border-radius: 14px !important;
-    padding: 0.85rem !important;
+    padding: 0.75rem !important;
 }
 
 [data-testid="stSidebar"] [data-testid="stFileUploader"] section:hover {
@@ -130,27 +182,26 @@ footer,
     border-radius: 999px !important;
 }
 
-/* Hide Streamlit's verbose built-in uploader file list in favor of clean chips */
 [data-testid="stSidebar"] [data-testid="stFileUploaderFile"] {
     display: none !important;
 }
 
 .sidebar-section-label {
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     font-weight: 600;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-muted);
-    margin: 1.35rem 0 0.55rem 0.15rem;
+    margin: 1.25rem 0 0.5rem 0.15rem;
 }
 
 .ready-badge {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     color: #81C995;
-    margin: 0.25rem 0 0.65rem 0.15rem;
+    margin: 0.25rem 0 0.55rem 0.15rem;
 }
 
 .ready-dot {
@@ -165,15 +216,15 @@ footer,
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.55rem 0.75rem;
-    margin-bottom: 0.45rem;
-    border-radius: 12px;
+    gap: 0.4rem;
+    padding: 0.46rem 0.68rem;
+    border-radius: 10px;
     background-color: var(--bg-hover);
     border: 1px solid var(--border-subtle);
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     color: var(--text-primary);
-    line-height: 1.35;
+    line-height: 1.3;
+    min-height: 2.15rem;
 }
 
 .pdf-chip-name {
@@ -184,25 +235,51 @@ footer,
 
 .pdf-chip-meta {
     color: var(--text-muted);
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .sidebar-empty-note {
-    font-size: 0.84rem;
+    font-size: 0.83rem;
     color: var(--text-muted);
-    padding: 0.25rem 0.15rem;
+    padding: 0.2rem 0.15rem;
+}
+
+/* ===== Active Project Header Pill ===== */
+.project-header-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 1.25rem;
+}
+
+.project-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.42rem 0.95rem;
+    border-radius: 999px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.88rem;
+    color: var(--text-primary);
+    font-weight: 500;
+}
+
+.project-pill-meta {
+    color: var(--text-muted);
+    font-weight: 400;
 }
 
 /* ===== Welcoming Empty State & Hero Greeting ===== */
 .hero-wrap {
     text-align: center;
-    padding: 3.75rem 0.5rem 2rem 0.5rem;
+    padding: 2.75rem 0.5rem 1.85rem 0.5rem;
 }
 
 .hero-title {
-    font-size: clamp(1.85rem, 3.2vw, 2.45rem);
+    font-size: clamp(1.8rem, 3.1vw, 2.35rem);
     font-weight: 600;
     letter-spacing: -0.02em;
     margin: 0 0 0.6rem 0;
@@ -213,7 +290,7 @@ footer,
 
 .hero-subtitle {
     color: var(--text-muted);
-    font-size: 1rem;
+    font-size: 0.98rem;
     margin: 0 auto;
     max-width: 540px;
     line-height: 1.5;
@@ -224,14 +301,14 @@ footer,
     justify-content: center;
     flex-wrap: wrap;
     gap: 0.75rem 1.5rem;
-    margin: 1.85rem auto 0 auto;
+    margin: 1.75rem auto 0 auto;
     padding: 1rem 1.35rem;
-    max-width: 560px;
+    max-width: 580px;
     border-radius: 16px;
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     color: var(--text-primary);
-    font-size: 0.92rem;
+    font-size: 0.91rem;
 }
 
 .onboarding-step {
@@ -283,7 +360,6 @@ footer,
     gap: 0.85rem !important;
 }
 
-/* Right-align user messages as sleek rounded bubbles */
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
     flex-direction: row-reverse !important;
 }
@@ -298,7 +374,6 @@ footer,
     margin-left: auto !important;
 }
 
-/* Assistant replies: open, airy, readable typography */
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) [data-testid="stChatMessageContent"] {
     color: var(--text-primary) !important;
     line-height: 1.65 !important;
@@ -424,14 +499,24 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 # Import backend modules cleanly so missing API keys display a friendly message
 try:
-    from src.config import EMBEDDING_MODEL, LLM_MODEL, LLM_THINKING_LEVEL, TOP_K, VECTORSTORE_DIR
-    from src.ingest import ingest_pdfs
+    from src.config import EMBEDDING_MODEL, LLM_MODEL, LLM_THINKING_LEVEL, TOP_K
     from src.rag_chain import (
         create_chat_model,
         create_embeddings,
         load_vectorstore,
         prepare_rag_stream,
         vectorstore_exists,
+    )
+    from src.workspace_manager import (
+        add_pdfs_to_project,
+        clear_chat_history,
+        create_project,
+        delete_project,
+        get_project_faiss_dir,
+        list_projects,
+        load_chat_history,
+        remove_pdf_from_project,
+        save_chat_history,
     )
 except ValueError:
     st.markdown(
@@ -448,7 +533,7 @@ except ValueError:
 
 @st.cache_resource(show_spinner=False)
 def get_embeddings_client(model_name: str = EMBEDDING_MODEL) -> Any:
-    """Cache the Gemini embeddings client across reruns and user messages."""
+    """Cache the Gemini embeddings client across reruns and projects."""
     return create_embeddings(model_name=model_name)
 
 
@@ -457,18 +542,22 @@ def get_chat_client(
     model_name: str = LLM_MODEL,
     thinking_level: str | None = LLM_THINKING_LEVEL,
 ) -> Any:
-    """Cache the Gemini chat client across reruns and user messages."""
+    """Cache the Gemini chat client across reruns and projects."""
     return create_chat_model(model_name=model_name, thinking_level=thinking_level)
 
 
 @st.cache_resource(show_spinner=False)
-def get_cached_vectorstore(vectorstore_dir: str, store_version: int = 0) -> Any | None:
-    """Cache the loaded FAISS index in memory until invalidated by new uploads."""
-    _ = store_version
-    if not vectorstore_exists(vectorstore_dir):
+def get_cached_project_vectorstore(
+    project_id: str,
+    index_version: int,
+) -> Any | None:
+    """Cache an isolated project's loaded index keyed by ``(project_id, index_version)``."""
+    _ = index_version
+    index_dir = get_project_faiss_dir(project_id)
+    if not vectorstore_exists(str(index_dir)):
         return None
     return load_vectorstore(
-        vectorstore_dir=vectorstore_dir,
+        vectorstore_dir=str(index_dir),
         embeddings=get_embeddings_client(),
     )
 
@@ -476,6 +565,13 @@ def get_cached_vectorstore(vectorstore_dir: str, store_version: int = 0) -> Any 
 def _format_page_count(count: int) -> str:
     """Return a human-friendly page count string."""
     return "1 page" if count == 1 else f"{count} pages"
+
+
+def _format_pdf_count(count: int) -> str:
+    """Return a human-friendly PDF count label."""
+    if count == 0:
+        return "No PDFs yet"
+    return "1 PDF" if count == 1 else f"{count} PDFs"
 
 
 def _trim_excerpt(text: str, max_chars: int = 180) -> str:
@@ -487,9 +583,8 @@ def _trim_excerpt(text: str, max_chars: int = 180) -> str:
 
 
 def _friendly_pdf_error(exc: Exception) -> str:
-    """Convert backend PDF ingestion exceptions into friendly, jargon-free text."""
-    message = str(exc)
-    lower = message.lower()
+    """Convert backend PDF errors into friendly, jargon-free guidance."""
+    lower = str(exc).lower()
     if "no extractable text" in lower or "scanned" in lower:
         return (
             "We couldn't find readable text in that PDF. "
@@ -500,106 +595,29 @@ def _friendly_pdf_error(exc: Exception) -> str:
             "We couldn't open that PDF. Please check that the file isn't "
             "damaged or password-protected."
         )
-    if "not found" in lower:
-        return "We couldn't read the uploaded file. Please try uploading it again."
     return "Something went wrong while reading your PDF. Please try again."
 
 
-def _extract_doc_summaries(vectorstore: Any) -> list[dict[str, Any]]:
-    """Return sorted ``[{"name": str, "pages": int}]`` entries from a loaded store."""
-    docstore = getattr(vectorstore, "docstore", None)
-    docs_dict = getattr(docstore, "_dict", {}) if docstore is not None else {}
-
-    pages_by_file: dict[str, set[Any]] = {}
-    for doc in docs_dict.values():
-        metadata = getattr(doc, "metadata", {}) or {}
-        filename = str(metadata.get("source", "Document.pdf"))
-        page = metadata.get("page", 0)
-        pages_by_file.setdefault(filename, set()).add(page)
-
-    return [
-        {"name": name, "pages": len(pages)}
-        for name, pages in sorted(pages_by_file.items())
-    ]
-
-
-def _init_session_state() -> None:
-    """Initialize session state and load previously saved PDFs from cache if present."""
+def _init_session_state(projects: list[dict[str, Any]]) -> None:
+    """Initialize Streamlit session state and ensure active project selection is valid."""
     defaults: dict[str, Any] = {
-        "messages": [],
-        "indexed_docs": [],
-        "store_hydrated": False,
-        "store_version": 0,
-        "last_upload_signature": None,
+        "active_project_id": None,
         "pending_prompt": None,
+        "project_error": None,
         "upload_error": None,
+        "upload_notice": None,
+        "uploader_nonces": {},
+        "failed_upload_signatures": {},
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
 
-    if not st.session_state.store_hydrated and vectorstore_exists(VECTORSTORE_DIR):
-        try:
-            store = get_cached_vectorstore(
-                VECTORSTORE_DIR,
-                st.session_state.store_version,
-            )
-            st.session_state.indexed_docs = (
-                _extract_doc_summaries(store) if store is not None else []
-            )
-        except Exception:
-            st.session_state.indexed_docs = []
-        finally:
-            st.session_state.store_hydrated = True
-
-
-def _auto_process_uploads(
-    uploaded_files: list[Any],
-    upload_signature: tuple[tuple[str, int], ...],
-) -> None:
-    """Automatically process newly uploaded PDFs once per unique upload selection."""
-    st.session_state.upload_error = None
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_root = Path(tmp_dir)
-        saved_paths: list[str] = []
-        seen_names: set[str] = set()
-
-        for uploaded_file in uploaded_files:
-            safe_name = Path(uploaded_file.name).name
-            if safe_name in seen_names:
-                continue
-            seen_names.add(safe_name)
-
-            dest_path = tmp_root / safe_name
-            dest_path.write_bytes(uploaded_file.getvalue())
-            saved_paths.append(str(dest_path))
-
-        spinner_label = (
-            "Reading your PDF..."
-            if len(saved_paths) == 1
-            else "Reading your PDFs..."
-        )
-        try:
-            with st.spinner(spinner_label):
-                ingest_pdfs(saved_paths, save_path=VECTORSTORE_DIR)
-                # Invalidate cached vectorstore so subsequent queries use the new PDFs
-                get_cached_vectorstore.clear()
-                st.session_state.store_version += 1
-                store = get_cached_vectorstore(
-                    VECTORSTORE_DIR,
-                    st.session_state.store_version,
-                )
-        except Exception as exc:
-            st.session_state.upload_error = _friendly_pdf_error(exc)
-            st.session_state.last_upload_signature = upload_signature
-            return
-
-    st.session_state.indexed_docs = (
-        _extract_doc_summaries(store) if store is not None else []
-    )
-    st.session_state.store_hydrated = True
-    st.session_state.last_upload_signature = upload_signature
+    project_ids = [str(p["id"]) for p in projects]
+    if not project_ids:
+        st.session_state.active_project_id = None
+    elif st.session_state.active_project_id not in project_ids:
+        st.session_state.active_project_id = project_ids[0]
 
 
 def _render_sources(sources: list[dict[str, Any]]) -> None:
@@ -626,81 +644,252 @@ def _render_sources(sources: list[dict[str, Any]]) -> None:
         st.markdown("".join(cards_html), unsafe_allow_html=True)
 
 
-def _render_sidebar() -> None:
-    """Render the minimal ChatGPT/Gemini-style sidebar."""
+def _render_sidebar(
+    projects: list[dict[str, Any]],
+    active_project: dict[str, Any] | None,
+) -> None:
+    """Render the ChatGPT Projects-style sidebar."""
     with st.sidebar:
-        if st.button("＋  New Chat", width="stretch"):
-            st.session_state.messages = []
-            st.session_state.pending_prompt = None
-            st.rerun()
+        # 1. Prominent "+ New Project" creation control
+        with st.popover("＋  New Project", width="stretch"):
+            with st.form("create_project_form", clear_on_submit=True):
+                new_name = st.text_input(
+                    "Project name",
+                    placeholder="e.g. Multimedia, XML, Biology",
+                )
+                submitted = st.form_submit_button(
+                    "Create Project",
+                    type="primary",
+                    width="stretch",
+                )
+                if submitted:
+                    try:
+                        created = create_project(new_name)
+                        st.session_state.active_project_id = created["id"]
+                        st.session_state.pending_prompt = None
+                        st.session_state.project_error = None
+                        st.session_state.upload_error = None
+                        st.session_state.upload_notice = None
+                        st.rerun()
+                    except ValueError as exc:
+                        st.session_state.project_error = str(exc)
 
+        if st.session_state.project_error:
+            st.error(st.session_state.project_error)
+
+        # 2. Projects list
         st.markdown(
-            '<div class="sidebar-section-label">Your PDFs</div>',
+            '<div class="sidebar-section-label">Projects</div>',
             unsafe_allow_html=True,
         )
 
+        if not projects:
+            st.markdown(
+                '<div class="sidebar-empty-note">No projects yet. Create one above to get started.</div>',
+                unsafe_allow_html=True,
+            )
+            return
+
+        active_id = str(active_project["id"]) if active_project else None
+
+        for project in projects:
+            pid = str(project["id"])
+            pname = str(project["name"])
+            is_active = pid == active_id
+
+            col_proj, col_del = st.columns(
+                [0.82, 0.18],
+                gap="small",
+                vertical_alignment="center",
+            )
+            with col_proj:
+                if st.button(
+                    f"📁  {pname}",
+                    key=f"select_project_{pid}",
+                    type="primary" if is_active else "secondary",
+                    width="stretch",
+                ):
+                    if not is_active:
+                        st.session_state.active_project_id = pid
+                        st.session_state.pending_prompt = None
+                        st.session_state.project_error = None
+                        st.session_state.upload_error = None
+                        st.session_state.upload_notice = None
+                        st.rerun()
+            with col_del:
+                if st.button(
+                    "×",
+                    key=f"delete_project_{pid}",
+                    help=f"Delete {pname}",
+                    width="stretch",
+                ):
+                    try:
+                        delete_project(pid)
+                        get_cached_project_vectorstore.clear()
+                        if is_active:
+                            remaining = [p["id"] for p in projects if p["id"] != pid]
+                            st.session_state.active_project_id = (
+                                remaining[0] if remaining else None
+                            )
+                        st.session_state.pending_prompt = None
+                        st.session_state.upload_error = None
+                        st.session_state.upload_notice = None
+                        st.rerun()
+                    except Exception:
+                        st.session_state.project_error = (
+                            "Couldn't delete that project. Please try again."
+                        )
+
+        if active_project is None:
+            return
+
+        # 3. Active Project Files section
+        st.markdown(
+            '<div class="sidebar-section-label">Project Files</div>',
+            unsafe_allow_html=True,
+        )
+
+        nonce = int(st.session_state.uploader_nonces.get(active_id, 0))
         uploaded_files = st.file_uploader(
             "Add PDFs",
             type=["pdf"],
             accept_multiple_files=True,
+            key=f"uploader_{active_id}_{nonce}",
         )
 
         if uploaded_files:
-            upload_signature = tuple(
+            upload_sig = tuple(
                 sorted((Path(f.name).name, int(f.size)) for f in uploaded_files)
             )
-            if upload_signature != st.session_state.last_upload_signature:
-                _auto_process_uploads(uploaded_files, upload_signature)
+            failed_sig = st.session_state.failed_upload_signatures.get(active_id)
+            if upload_sig != failed_sig:
+                spinner_label = (
+                    "Reading your PDF..."
+                    if len(uploaded_files) == 1
+                    else "Reading your PDFs..."
+                )
+                try:
+                    with st.spinner(spinner_label):
+                        outcome = add_pdfs_to_project(
+                            active_id,
+                            uploaded_files,
+                            embeddings=get_embeddings_client(),
+                        )
+                    st.session_state.upload_error = None
+                    st.session_state.failed_upload_signatures.pop(active_id, None)
+                    skipped = outcome.get("skipped_files", [])
+                    added = outcome.get("added_files", [])
+                    if skipped and not added:
+                        st.session_state.upload_notice = (
+                            "Already in this project: " + ", ".join(skipped)
+                        )
+                    else:
+                        st.session_state.upload_notice = None
+                    st.session_state.uploader_nonces[active_id] = nonce + 1
+                    st.rerun()
+                except Exception as exc:
+                    st.session_state.upload_error = _friendly_pdf_error(exc)
+                    st.session_state.upload_notice = None
+                    st.session_state.failed_upload_signatures[active_id] = upload_sig
 
         if st.session_state.upload_error:
             st.error(st.session_state.upload_error)
+        elif st.session_state.upload_notice:
+            st.info(st.session_state.upload_notice)
 
-        indexed_docs: list[dict[str, Any]] = st.session_state.indexed_docs
-        if indexed_docs:
+        project_pdfs: list[dict[str, Any]] = list(active_project.get("pdfs", []))
+        if project_pdfs:
             st.markdown(
                 '<div class="ready-badge"><span class="ready-dot"></span>Ready to chat</div>',
                 unsafe_allow_html=True,
             )
-            chips_html: list[str] = []
-            for doc in indexed_docs:
-                safe_name = html.escape(str(doc["name"]))
-                pages_text = _format_page_count(int(doc.get("pages", 0)))
-                chips_html.append(
-                    f"""
-                    <div class="pdf-chip" title="{safe_name}">
-                        <span class="pdf-chip-name">📄 {safe_name}</span>
-                        <span class="pdf-chip-meta">· {pages_text}</span>
-                    </div>
-                    """
+            for pdf in project_pdfs:
+                filename = str(pdf.get("filename", "Document.pdf"))
+                pages_text = _format_page_count(int(pdf.get("pages", 0)))
+                safe_name = html.escape(filename)
+
+                col_chip, col_rm = st.columns(
+                    [0.84, 0.16],
+                    gap="small",
+                    vertical_alignment="center",
                 )
-            st.markdown("".join(chips_html), unsafe_allow_html=True)
+                with col_chip:
+                    st.markdown(
+                        f"""
+                        <div class="pdf-chip" title="{safe_name}">
+                            <span class="pdf-chip-name">📄 {safe_name}</span>
+                            <span class="pdf-chip-meta">· {pages_text}</span>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                with col_rm:
+                    if st.button(
+                        "×",
+                        key=f"remove_pdf_{active_id}_{filename}",
+                        help=f"Remove {filename}",
+                        width="stretch",
+                    ):
+                        try:
+                            with st.spinner("Updating project files..."):
+                                remove_pdf_from_project(
+                                    active_id,
+                                    filename,
+                                    embeddings=get_embeddings_client(),
+                                )
+                            get_cached_project_vectorstore.clear()
+                            st.session_state.upload_error = None
+                            st.session_state.upload_notice = None
+                            st.rerun()
+                        except Exception:
+                            st.session_state.upload_error = (
+                                "Couldn't remove that PDF. Please try again."
+                            )
         else:
             st.markdown(
-                '<div class="sidebar-empty-note">Add one or more PDFs above to get started.</div>',
+                '<div class="sidebar-empty-note">Add PDFs above to start chatting in this project.</div>',
                 unsafe_allow_html=True,
             )
 
+        # 4. Clear Chat (active project only)
+        st.divider()
+        current_history = load_chat_history(active_id)
+        if st.button(
+            "Clear Chat",
+            key=f"clear_chat_{active_id}",
+            width="stretch",
+            disabled=not current_history,
+        ):
+            clear_chat_history(active_id)
+            st.session_state.pending_prompt = None
+            st.rerun()
 
-def _handle_question(question: str) -> None:
-    """Submit a user question, stream the grounded reply live, and persist to history."""
+
+def _handle_question(
+    project: dict[str, Any],
+    messages: list[dict[str, Any]],
+    question: str,
+) -> None:
+    """Stream a grounded answer strictly from ``project``'s PDFs and persist chat history."""
     cleaned = question.strip()
     if not cleaned:
         return
 
-    st.session_state.messages.append({"role": "user", "content": cleaned})
+    project_id = str(project["id"])
+    index_version = int(project.get("index_version", 0))
+    faiss_dir = get_project_faiss_dir(project_id)
+
+    messages.append({"role": "user", "content": cleaned})
     with st.chat_message("user"):
         st.markdown(cleaned)
 
     with st.chat_message("assistant"):
         try:
             with st.spinner("Searching your PDFs..."):
-                store = get_cached_vectorstore(
-                    VECTORSTORE_DIR,
-                    st.session_state.store_version,
-                )
+                store = get_cached_project_vectorstore(project_id, index_version)
                 token_stream, sources = prepare_rag_stream(
                     question=cleaned,
-                    vectorstore_dir=VECTORSTORE_DIR,
+                    vectorstore_dir=str(faiss_dir),
                     top_k=TOP_K,
                     vectorstore=store,
                     llm=get_chat_client(),
@@ -717,52 +906,89 @@ def _handle_question(question: str) -> None:
             if sources:
                 _render_sources(sources)
 
-            st.session_state.messages.append(
+            messages.append(
                 {
                     "role": "assistant",
                     "content": answer,
                     "sources": sources,
                 }
             )
+            save_chat_history(project_id, messages)
         except Exception:
             st.error(
                 "Sorry, I couldn't answer that right now. Please try asking again."
             )
 
 
-def _render_empty_state(has_docs: bool) -> None:
-    """Render the centered hero greeting and either onboarding hint or starter cards."""
+def _render_no_projects_state() -> None:
+    """Display friendly onboarding when no projects exist yet."""
     st.markdown(
         """
         <div class="hero-wrap">
-            <h1 class="hero-title">Hi! Ask anything about your PDFs</h1>
+            <h1 class="hero-title">Hi! Organize your PDFs into Projects</h1>
             <p class="hero-subtitle">
-                Get clear, accurate answers grounded directly in your documents—with exact page references.
+                Create a dedicated project for each subject so your documents and chats stay neatly separated.
             </p>
+            <div class="onboarding-hint">
+                <span class="onboarding-step">
+                    <span class="step-num">1</span>
+                    Click "+ New Project" in the sidebar
+                </span>
+                <span class="onboarding-step">
+                    <span class="step-num">2</span>
+                    Upload PDFs and start chatting
+                </span>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+    st.chat_input(
+        "Create a project in the sidebar to start chatting...",
+        disabled=True,
+    )
 
-    if not has_docs:
+
+def _render_empty_project_state(project: dict[str, Any], has_pdfs: bool) -> None:
+    """Display centered greeting and either PDF upload prompt or starter prompt cards."""
+    safe_name = html.escape(str(project["name"]))
+
+    if not has_pdfs:
         st.markdown(
-            """
-            <div class="onboarding-hint">
-                <span class="onboarding-step">
-                    <span class="step-num">1</span>
-                    Upload a PDF in the sidebar
-                </span>
-                <span class="onboarding-step">
-                    <span class="step-num">2</span>
-                    Ask any question below
-                </span>
+            f"""
+            <div class="hero-wrap">
+                <h1 class="hero-title">Welcome to {safe_name}</h1>
+                <p class="hero-subtitle">
+                    Upload one or more PDFs in the sidebar to ask questions grounded strictly in this project.
+                </p>
+                <div class="onboarding-hint">
+                    <span class="onboarding-step">
+                        <span class="step-num">1</span>
+                        Add PDFs under Project Files in the sidebar
+                    </span>
+                    <span class="onboarding-step">
+                        <span class="step-num">2</span>
+                        Ask any question below
+                    </span>
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
         return
 
-    # 2x2 grid of clickable starter prompt cards
+    st.markdown(
+        f"""
+        <div class="hero-wrap">
+            <h1 class="hero-title">Ask anything about {safe_name}</h1>
+            <p class="hero-subtitle">
+                Answers are grounded strictly in this project’s PDFs—with exact page references.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     for row_start in range(0, len(STARTER_PROMPTS), 2):
         col_left, col_right = st.columns(2, gap="small")
         row_items = STARTER_PROMPTS[row_start : row_start + 2]
@@ -770,28 +996,56 @@ def _render_empty_state(has_docs: bool) -> None:
             with col:
                 if st.button(
                     f"{icon}  {prompt_text}",
-                    key=f"starter_{prompt_text}",
+                    key=f"starter_{project['id']}_{prompt_text}",
                     width="stretch",
                 ):
                     st.session_state.pending_prompt = prompt_text
                     st.rerun()
 
 
-def _render_main_chat() -> None:
-    """Render the centered chat area, empty state, message history, and pill input."""
-    has_docs = (
-        bool(st.session_state.indexed_docs)
-        or vectorstore_exists(VECTORSTORE_DIR)
+def _render_main_chat(active_project: dict[str, Any] | None) -> None:
+    """Render the active project header, empty states, chat history, and pill input."""
+    if active_project is None:
+        _render_no_projects_state()
+        return
+
+    project_id = str(active_project["id"])
+    project_name = str(active_project["name"])
+    project_pdfs = list(active_project.get("pdfs", []))
+    pdf_count = len(project_pdfs)
+    has_pdfs = pdf_count > 0
+
+    safe_name = html.escape(project_name)
+    pdf_count_label = _format_pdf_count(pdf_count)
+    st.markdown(
+        f"""
+        <div class="project-header-wrap">
+            <span class="project-pill">
+                📁 {safe_name}
+                <span class="project-pill-meta">· {pdf_count_label}</span>
+            </span>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
+    messages = load_chat_history(project_id)
     pending_prompt = st.session_state.pending_prompt
     if pending_prompt:
         st.session_state.pending_prompt = None
 
-    if not st.session_state.messages and not pending_prompt:
-        _render_empty_state(has_docs)
+    if not has_pdfs:
+        _render_empty_project_state(active_project, has_pdfs=False)
+        st.chat_input(
+            f"Add a PDF to {project_name} to start chatting...",
+            disabled=True,
+        )
+        return
+
+    if not messages and not pending_prompt:
+        _render_empty_project_state(active_project, has_pdfs=True)
     else:
-        for message in st.session_state.messages:
+        for message in messages:
             role = message.get("role", "assistant")
             content = message.get("content", "")
             sources = message.get("sources", [])
@@ -801,28 +1055,27 @@ def _render_main_chat() -> None:
                 if role == "assistant" and sources:
                     _render_sources(sources)
 
-    if pending_prompt and has_docs:
-        _handle_question(pending_prompt)
+    if pending_prompt:
+        _handle_question(active_project, messages, pending_prompt)
 
-    placeholder = (
-        "Ask anything about your PDFs..."
-        if has_docs
-        else "Upload a PDF in the sidebar to start chatting..."
-    )
-    if user_prompt := st.chat_input(placeholder, disabled=not has_docs):
-        if not st.session_state.messages:
-            # Re-run cleanly so the empty-state hero clears before showing the first reply
+    if user_prompt := st.chat_input(f"Ask anything about {project_name}..."):
+        if not messages:
             st.session_state.pending_prompt = user_prompt
             st.rerun()
         else:
-            _handle_question(user_prompt)
+            _handle_question(active_project, messages, user_prompt)
 
 
 def main() -> None:
-    """Entry point for the Streamlit application."""
-    _init_session_state()
-    _render_sidebar()
-    _render_main_chat()
+    """Entry point for the Projects-enabled PDF RAG Assistant."""
+    projects = list_projects()
+    _init_session_state(projects)
+
+    active_id = st.session_state.active_project_id
+    active_project = next((p for p in projects if p["id"] == active_id), None)
+
+    _render_sidebar(projects, active_project)
+    _render_main_chat(active_project)
 
 
 if __name__ == "__main__":
