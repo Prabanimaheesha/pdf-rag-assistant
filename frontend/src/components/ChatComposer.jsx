@@ -1,0 +1,130 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Loader2, Plus } from 'lucide-react';
+
+export default function ChatComposer({
+  activeProject,
+  onSend,
+  onAttachPdfs,
+  isStreaming,
+  isUploading,
+}) {
+  const [value, setValue] = useState('');
+  const textareaRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  const hasProject = Boolean(activeProject);
+  const hasPdfs =
+    hasProject &&
+    Array.isArray(activeProject.pdfs) &&
+    activeProject.pdfs.length > 0;
+
+  const canSend = hasPdfs && !isStreaming && !isUploading && value.trim().length > 0;
+
+  // Auto-resize textarea height cleanly up to 180px
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [value]);
+
+  const submit = () => {
+    if (!canSend) return;
+    const text = value.trim();
+    setValue('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+    onSend(text);
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
+  const handleAttachChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length > 0) {
+      onAttachPdfs(files);
+    }
+  };
+
+  const placeholder = !hasProject
+    ? 'Create a project in the sidebar to start chatting…'
+    : !hasPdfs
+      ? `Attach a PDF to ${activeProject.name} to start chatting…`
+      : `Ask anything about ${activeProject.name}…`;
+
+  return (
+    <div className="shrink-0 bg-[#212121] px-4 pb-3 pt-2">
+      <div className="mx-auto w-full max-w-3xl">
+        <div className="flex items-end gap-2 rounded-3xl border border-white/[0.08] bg-[#2F2F2F] px-3 py-2.5 shadow-[0_6px_28px_rgba(0,0,0,0.3)] transition-colors focus-within:border-white/[0.18]">
+          {/* Integrated "+" attach PDF button */}
+          <button
+            type="button"
+            disabled={!hasProject || isUploading || isStreaming}
+            onClick={() => fileInputRef.current?.click()}
+            title={
+              hasProject
+                ? `Add PDFs to ${activeProject.name}`
+                : 'Create a project first'
+            }
+            aria-label="Attach PDF files"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#B4B4B4] transition-colors hover:bg-white/10 hover:text-[#ECECEC] disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer"
+          >
+            {isUploading ? (
+              <Loader2 className="h-[18px] w-[18px] animate-spin text-[#7DD3FC]" />
+            ) : (
+              <Plus className="h-[18px] w-[18px]" />
+            )}
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            multiple
+            onChange={handleAttachChange}
+            className="hidden"
+          />
+
+          {/* Auto-resizing textarea */}
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={value}
+            disabled={!hasPdfs || isStreaming}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            className="max-h-[180px] min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[15px] leading-relaxed text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          />
+
+          {/* Crisp circular white Send button */}
+          <button
+            type="button"
+            disabled={!canSend}
+            onClick={submit}
+            title="Send message"
+            aria-label="Send message"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ECECEC] text-[#171717] transition-all hover:bg-white disabled:bg-white/15 disabled:text-[#7A7A7A] disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isStreaming ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ArrowUp className="h-4 w-4 stroke-[2.5]" />
+            )}
+          </button>
+        </div>
+
+        <p className="mt-2 text-center text-[11px] text-[#8E8E8E]">
+          DocMind answers strictly from your uploaded PDFs.
+        </p>
+      </div>
+    </div>
+  );
+}

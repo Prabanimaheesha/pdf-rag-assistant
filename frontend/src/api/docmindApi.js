@@ -1,0 +1,192 @@
+/**
+ * DocMind FastAPI & SSE Streaming API Client
+ */
+
+const API_BASE = '/api';
+
+async function parseError(response, fallback) {
+  try {
+    const data = await response.json();
+    if (typeof data?.detail === 'string' && data.detail.trim()) {
+      return data.detail;
+    }
+    if (typeof data?.message === 'string' && data.message.trim()) {
+      return data.message;
+    }
+  } catch {
+    // Ignore non-JSON error responses
+  }
+  return fallback;
+}
+
+export async function listProjects() {
+  const res = await fetch(`${API_BASE}/projects`);
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not load projects.'));
+  }
+  return res.json();
+}
+
+export async function createProject(name) {
+  const res = await fetch(`${API_BASE}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not create project.'));
+  }
+  return res.json();
+}
+
+export async function deleteProject(projectId) {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not delete project.'));
+  }
+  return res.json();
+}
+
+export async function uploadProjectPdfs(projectId, files) {
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append('files', file);
+  }
+
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/pdfs`,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not process the uploaded PDF(s).'));
+  }
+  return res.json();
+}
+
+export async function removeProjectPdf(projectId, filename) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/pdfs/${encodeURIComponent(filename)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not remove that PDF.'));
+  }
+  return res.json();
+}
+
+export async function getChatHistory(projectId) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat`
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not load chat history.'));
+  }
+  return res.json();
+}
+
+export async function clearChatHistory(projectId) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat`,
+    {
+      method: 'DELETE',
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not clear chat history.'));
+  }
+  return res.json();
+}
+
+/**
+ * Stream live grounded tokens & citations from POST /api/projects/{id}/chat/stream
+ */
+export async function streamProjectChat(
+  projectId,
+  question,
+  { onToken, onSources, onDone, onError, signal } = {}
+) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat/stream`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ question }),
+      signal,
+    }
+  );
+
+  if (!res.ok) {
+    const msg = await parseError(res, 'Could not generate a response right now.');
+    throw new Error(msg);
+  }
+
+  if (!res.body) {
+    throw new Error('Streaming is not supported by this browser.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let finished = false;
+
+  const processLine = (rawLine) => {
+    const line = rawLine.trimEnd();
+    if (!line.startsWith('data:')) return;
+    const jsonStr = line.slice(5).trim();
+    if (!jsonStr) return;
+
+    let evt;
+    try {
+      evt = JSON.parse(jsonStr);
+    } catch {
+      return;
+    }
+
+    if (evt.type === 'token' && typeof evt.content === 'string') {
+      onToken?.(evt.content);
+    } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
+      onSources?.(evt.sources);
+    } else if (evt.type === 'done') {
+      finished = true;
+      onDone?.();
+    } else if (evt.type === 'error') {
+      finished = true;
+      onError?.(evt.message || 'An error occurred while generating the answer.');
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  // Flush any trailing line left in buffer
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const line of buffer.split(/\r?\n/)) {
+      processLine(line);
+    }
+  }
+
+  if (!finished) {
+    onDone?.();
+  }
+}
