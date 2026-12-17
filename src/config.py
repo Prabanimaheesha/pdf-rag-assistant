@@ -41,4 +41,4 @@ VECTORSTORE_DIR: str = "vectorstore"
 
 # Google Gemini models
 EMBEDDING_MODEL: str = "models/gemini-embedding-001"
-LLM_MODEL: str = "gemini-2.5-flash"
+LLM_MODEL: str = "gemini-3.5-flash"
