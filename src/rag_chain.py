@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from src.config import (
     EMBEDDING_MODEL,
     GOOGLE_API_KEY,
     LLM_MODEL,
+    LLM_THINKING_LEVEL,
     TOP_K,
     VECTORSTORE_DIR,
 )
@@ -42,6 +44,41 @@ RAG_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
 )
 
 
+def create_embeddings(
+    model_name: str = EMBEDDING_MODEL,
+) -> GoogleGenerativeAIEmbeddings:
+    """Create a configured ``GoogleGenerativeAIEmbeddings`` client."""
+    return GoogleGenerativeAIEmbeddings(
+        model=model_name,
+        google_api_key=GOOGLE_API_KEY,
+    )
+
+
+def create_chat_model(
+    model_name: str = LLM_MODEL,
+    temperature: float = 0.2,
+    thinking_level: str | None = LLM_THINKING_LEVEL,
+) -> ChatGoogleGenerativeAI:
+    """Create a configured ``ChatGoogleGenerativeAI`` client.
+
+    Safely applies a low-overhead ``thinking_config`` when supported by the
+    installed ``langchain-google-genai`` version and ``thinking_level`` is set.
+    """
+    kwargs: dict[str, Any] = {
+        "model": model_name,
+        "google_api_key": GOOGLE_API_KEY,
+        "temperature": temperature,
+    }
+
+    if thinking_level and "thinking_config" in ChatGoogleGenerativeAI.model_fields:
+        kwargs["thinking_config"] = {
+            "thinking_level": thinking_level,
+            "include_thoughts": False,
+        }
+
+    return ChatGoogleGenerativeAI(**kwargs)
+
+
 def vectorstore_exists(vectorstore_dir: str = VECTORSTORE_DIR) -> bool:
     """Return ``True`` if a saved FAISS index exists in ``vectorstore_dir``."""
     target_dir = Path(vectorstore_dir)
@@ -50,12 +87,16 @@ def vectorstore_exists(vectorstore_dir: str = VECTORSTORE_DIR) -> bool:
     ).is_file()
 
 
-def load_vectorstore(vectorstore_dir: str = VECTORSTORE_DIR) -> FAISS:
+def load_vectorstore(
+    vectorstore_dir: str = VECTORSTORE_DIR,
+    embeddings: GoogleGenerativeAIEmbeddings | None = None,
+) -> FAISS:
     """Load a persisted local FAISS vector store using Gemini embeddings.
 
     Args:
         vectorstore_dir: Directory containing ``index.faiss`` and ``index.pkl``.
             Defaults to ``VECTORSTORE_DIR``.
+        embeddings: Optional pre-initialized ``GoogleGenerativeAIEmbeddings`` client.
 
     Returns:
         The loaded ``FAISS`` vector store instance.
@@ -70,15 +111,12 @@ def load_vectorstore(vectorstore_dir: str = VECTORSTORE_DIR) -> FAISS:
             "Please upload and process at least one PDF first."
         )
 
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model=EMBEDDING_MODEL,
-        google_api_key=GOOGLE_API_KEY,
-    )
+    embedding_client = embeddings if embeddings is not None else create_embeddings()
 
     try:
         return FAISS.load_local(
             folder_path=str(Path(vectorstore_dir)),
-            embeddings=embeddings,
+            embeddings=embedding_client,
             allow_dangerous_deserialization=True,
         )
     except Exception as exc:
@@ -183,10 +221,10 @@ def format_sources(
     return citations
 
 
-def _extract_response_text(content: Any) -> str:
-    """Normalize LangChain ``AIMessage.content`` (string or content blocks) to ``str``."""
+def _extract_chunk_text(content: Any) -> str:
+    """Extract text from a streamed ``AIMessageChunk.content`` while preserving whitespace."""
     if isinstance(content, str):
-        return content.strip()
+        return content
     if isinstance(content, list):
         parts: list[str] = []
         for item in content:
@@ -194,14 +232,20 @@ def _extract_response_text(content: Any) -> str:
                 parts.append(item)
             elif isinstance(item, dict) and item.get("type") == "text":
                 parts.append(str(item.get("text", "")))
-        return "\n".join(part for part in parts if part).strip()
-    return str(content).strip() if content is not None else ""
+        return "".join(parts)
+    return str(content) if content is not None else ""
+
+
+def _extract_response_text(content: Any) -> str:
+    """Normalize a full LangChain ``AIMessage.content`` to a stripped ``str``."""
+    return _extract_chunk_text(content).strip()
 
 
 def generate_answer(
     question: str,
     context_docs: list[Document],
     model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
 ) -> str:
     """Invoke ``ChatGoogleGenerativeAI`` with the anti-hallucination prompt.
 
@@ -209,6 +253,7 @@ def generate_answer(
         question: User's natural language question.
         context_docs: Retrieved ``Document`` chunks to ground the response.
         model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
+        llm: Optional pre-initialized ``ChatGoogleGenerativeAI`` client.
 
     Returns:
         Grounded answer string from Gemini.
@@ -225,12 +270,8 @@ def generate_answer(
     if not context_text:
         return NOT_FOUND_RESPONSE
 
-    llm = ChatGoogleGenerativeAI(
-        model=model_name,
-        google_api_key=GOOGLE_API_KEY,
-        temperature=0.2,
-    )
-    chain = RAG_PROMPT | llm
+    chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+    chain = RAG_PROMPT | chat_model
 
     try:
         response = chain.invoke(
@@ -246,12 +287,113 @@ def generate_answer(
     return answer if answer else NOT_FOUND_RESPONSE
 
 
+def stream_answer(
+    question: str,
+    context_docs: list[Document],
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+) -> Iterator[str]:
+    """Stream grounded answer text chunks live from ``ChatGoogleGenerativeAI``.
+
+    Args:
+        question: User's natural language question.
+        context_docs: Retrieved ``Document`` chunks to ground the response.
+        model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
+        llm: Optional pre-initialized ``ChatGoogleGenerativeAI`` client.
+
+    Yields:
+        Text chunks as they arrive from Gemini.
+
+    Raises:
+        ValueError: If ``question`` is empty.
+        RuntimeError: If streaming from Gemini fails.
+    """
+    cleaned_question = question.strip()
+    if not cleaned_question:
+        raise ValueError("Question must not be empty.")
+
+    context_text = format_context(context_docs)
+    if not context_text:
+        yield NOT_FOUND_RESPONSE
+        return
+
+    chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+    chain = RAG_PROMPT | chat_model
+
+    yielded_any = False
+    try:
+        for chunk in chain.stream(
+            {
+                "context": context_text,
+                "question": cleaned_question,
+            }
+        ):
+            text = _extract_chunk_text(chunk.content)
+            if text:
+                yielded_any = True
+                yield text
+    except Exception as exc:
+        raise RuntimeError(f"Failed to stream answer from Gemini: {exc}") from exc
+
+    if not yielded_any:
+        yield NOT_FOUND_RESPONSE
+
+
+def prepare_rag_stream(
+    question: str,
+    vectorstore_dir: str = VECTORSTORE_DIR,
+    top_k: int = TOP_K,
+    vectorstore: FAISS | None = None,
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+    embeddings: GoogleGenerativeAIEmbeddings | None = None,
+) -> tuple[Iterator[str], list[dict[str, Any]]]:
+    """Retrieve top chunks once and return a live token stream with structured citations.
+
+    Args:
+        question: Natural language query about the indexed PDF(s).
+        vectorstore_dir: Directory containing the saved FAISS index. Ignored if
+            ``vectorstore`` is passed directly. Defaults to ``VECTORSTORE_DIR``.
+        top_k: Number of top chunks to retrieve. Defaults to ``TOP_K``.
+        vectorstore: Optional cached ``FAISS`` instance to reuse across queries.
+        model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
+        llm: Optional cached ``ChatGoogleGenerativeAI`` client.
+        embeddings: Optional cached ``GoogleGenerativeAIEmbeddings`` client.
+
+    Returns:
+        A tuple ``(token_stream, sources)`` where:
+        - ``token_stream`` yields answer text chunks live as Gemini streams them.
+        - ``sources`` is a list of citation dicts with ``"source"``, ``"page"``,
+          and ``"snippet"``.
+    """
+    cleaned_question = question.strip()
+    if not cleaned_question:
+        raise ValueError("Question must not be empty.")
+
+    store = (
+        vectorstore
+        if vectorstore is not None
+        else load_vectorstore(vectorstore_dir, embeddings=embeddings)
+    )
+    retrieved_docs = retrieve_relevant_chunks(cleaned_question, store, top_k=top_k)
+    sources = format_sources(retrieved_docs)
+    token_stream = stream_answer(
+        cleaned_question,
+        retrieved_docs,
+        model_name=model_name,
+        llm=llm,
+    )
+    return token_stream, sources
+
+
 def ask_question(
     question: str,
     vectorstore_dir: str = VECTORSTORE_DIR,
     top_k: int = TOP_K,
     vectorstore: FAISS | None = None,
     model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+    embeddings: GoogleGenerativeAIEmbeddings | None = None,
 ) -> dict[str, Any]:
     """Run retrieval and grounded generation for a user question.
 
@@ -262,6 +404,8 @@ def ask_question(
         top_k: Number of top chunks to retrieve. Defaults to ``TOP_K``.
         vectorstore: Optional pre-loaded ``FAISS`` instance to reuse across queries.
         model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
+        llm: Optional pre-initialized ``ChatGoogleGenerativeAI`` client.
+        embeddings: Optional pre-initialized ``GoogleGenerativeAIEmbeddings`` client.
 
     Returns:
         Dictionary with keys:
@@ -273,9 +417,18 @@ def ask_question(
     if not cleaned_question:
         raise ValueError("Question must not be empty.")
 
-    store = vectorstore if vectorstore is not None else load_vectorstore(vectorstore_dir)
+    store = (
+        vectorstore
+        if vectorstore is not None
+        else load_vectorstore(vectorstore_dir, embeddings=embeddings)
+    )
     retrieved_docs = retrieve_relevant_chunks(cleaned_question, store, top_k=top_k)
-    answer = generate_answer(cleaned_question, retrieved_docs, model_name=model_name)
+    answer = generate_answer(
+        cleaned_question,
+        retrieved_docs,
+        model_name=model_name,
+        llm=llm,
+    )
     sources = format_sources(retrieved_docs)
 
     return {
