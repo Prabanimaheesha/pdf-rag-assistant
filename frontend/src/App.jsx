@@ -8,12 +8,17 @@ import {
   listProjects,
   removeProjectPdf,
   streamProjectChat,
+  streamSolvePastPaper,
   uploadProjectPdfs,
 } from './api/docmindApi';
 import ChatComposer from './components/ChatComposer';
 import EmptyState from './components/EmptyState';
 import MessageItem from './components/MessageItem';
-import { ConfirmDeleteModal, NewProjectModal } from './components/Modals';
+import {
+  ConfirmDeleteModal,
+  NewProjectModal,
+  PastPaperModal,
+} from './components/Modals';
 import Sidebar from './components/Sidebar';
 
 function formatPdfBadge(count) {
@@ -34,6 +39,7 @@ export default function App() {
   const [banner, setBanner] = useState(null); // { type: 'error' | 'info', text: string }
 
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+  const [pastPaperModalOpen, setPastPaperModalOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState(null);
 
   const messagesEndRef = useRef(null);
@@ -284,6 +290,91 @@ export default function App() {
     [activeProjectId, isStreaming]
   );
 
+  const handleSolvePastPaper = useCallback(
+    async (file, instructions = '') => {
+      if (!activeProjectId || isStreaming || !file) return;
+      const cleanedInstructions = (instructions || '').trim();
+      const userBubble = cleanedInstructions
+        ? `📝 Past Paper: ${file.name}\n${cleanedInstructions}`
+        : `📝 Past Paper: ${file.name}`;
+
+      setBanner(null);
+      setIsStreaming(true);
+
+      setMessages((prev) => [
+        ...prev,
+        { role: 'user', content: userBubble },
+        { role: 'assistant', content: '', sources: [] },
+      ]);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await streamSolvePastPaper(activeProjectId, file, cleanedInstructions, {
+          signal: controller.signal,
+          onToken: (token) => {
+            setMessages((prev) => {
+              if (prev.length === 0) return prev;
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last.role === 'assistant') {
+                next[next.length - 1] = {
+                  ...last,
+                  content: (last.content || '') + token,
+                };
+              }
+              return next;
+            });
+          },
+          onSources: (sources) => {
+            setMessages((prev) => {
+              if (prev.length === 0) return prev;
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last.role === 'assistant') {
+                next[next.length - 1] = { ...last, sources };
+              }
+              return next;
+            });
+          },
+          onError: (errMsg) => {
+            setBanner({ type: 'error', text: errMsg });
+            setMessages((prev) => {
+              // Remove empty assistant placeholder and unsaved past-paper bubble on error
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && !last.content) {
+                return prev.slice(0, -2);
+              }
+              return prev;
+            });
+          },
+          onDone: () => {},
+        });
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setBanner({
+            type: 'error',
+            text: err.message || 'Could not solve the past paper right now.',
+          });
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last?.role === 'assistant' && !last.content) {
+              return prev.slice(0, -2);
+            }
+            return prev;
+          });
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        setIsStreaming(false);
+      }
+    },
+    [activeProjectId, isStreaming]
+  );
+
   const activePdfCount = activeProject?.pdfs?.length ?? 0;
 
   return (
@@ -402,6 +493,7 @@ export default function App() {
           activeProject={activeProject}
           onSend={handleSendMessage}
           onAttachPdfs={handleUploadPdfs}
+          onOpenPastPaper={() => setPastPaperModalOpen(true)}
           isStreaming={isStreaming}
           isUploading={isUploading}
         />
@@ -412,6 +504,13 @@ export default function App() {
         isOpen={newProjectModalOpen}
         onClose={() => setNewProjectModalOpen(false)}
         onCreate={handleCreateProject}
+      />
+
+      <PastPaperModal
+        isOpen={pastPaperModalOpen}
+        project={activeProject}
+        onClose={() => setPastPaperModalOpen(false)}
+        onSolve={handleSolvePastPaper}
       />
 
       <ConfirmDeleteModal

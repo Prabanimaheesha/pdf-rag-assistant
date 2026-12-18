@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -16,9 +16,11 @@ from pydantic import BaseModel, Field
 
 from src.config import EMBEDDING_MODEL, LLM_MODEL, LLM_THINKING_LEVEL, TOP_K
 from src.rag_chain import (
+    PAST_PAPER_PER_QUESTION_K,
     create_chat_model,
     create_embeddings,
     load_vectorstore,
+    prepare_past_paper_stream,
     prepare_rag_stream,
     vectorstore_exists,
 )
@@ -402,6 +404,124 @@ def api_chat_stream(
             save_chat_history(project_id, history)
 
             yield _sse_event({"type": "done"})
+        except Exception as exc:
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "message": _friendly_error_message(exc),
+                }
+            )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ===== Dedicated Multi-Query Past Paper Solver SSE Endpoint =====
+@app.post("/api/projects/{project_id}/solve-paper/stream")
+async def api_solve_past_paper_stream(
+    project_id: str,
+    file: UploadFile = File(...),
+    instructions: str = Form(""),
+) -> StreamingResponse:
+    """Solve an uploaded past paper strictly from the project's lecture notes via SSE.
+
+    The past paper PDF is processed in memory and is NEVER added to the
+    project's lecture-note FAISS index.
+    """
+    try:
+        project = get_project(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if not project.get("pdfs"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upload at least one lecture note PDF to this project before solving a past paper.",
+        )
+
+    filename = Path(file.filename or "").name
+    if not filename or Path(filename).suffix.lower() != ".pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload a valid PDF (.pdf) past paper.",
+        )
+
+    pdf_bytes = await file.read()
+    cleaned_instructions = (instructions or "").strip()
+    index_version = int(project.get("index_version", 0))
+    faiss_dir = get_project_faiss_dir(project_id)
+
+    user_message_text = (
+        f"📝 Past Paper: {filename}\n{cleaned_instructions}"
+        if cleaned_instructions
+        else f"📝 Past Paper: {filename}"
+    )
+
+    def event_generator() -> Iterator[str]:
+        answer_parts: list[str] = []
+        try:
+            store = get_cached_vectorstore(project_id, index_version)
+            if store is None:
+                yield _sse_event(
+                    {
+                        "type": "error",
+                        "message": "No indexed lecture notes were found for this project.",
+                    }
+                )
+                return
+
+            token_stream, sources, _questions = prepare_past_paper_stream(
+                pdf_bytes=pdf_bytes,
+                filename=filename,
+                instructions=cleaned_instructions,
+                vectorstore_dir=str(faiss_dir),
+                vectorstore=store,
+                per_question_k=PAST_PAPER_PER_QUESTION_K,
+                llm=get_chat_client(),
+                embeddings=get_embeddings_client(),
+            )
+
+            for chunk in token_stream:
+                answer_parts.append(chunk)
+                yield _sse_event({"type": "token", "content": chunk})
+
+            yield _sse_event({"type": "sources", "sources": sources})
+
+            final_answer = "".join(answer_parts).strip()
+            history = load_chat_history(project_id)
+            history.append({"role": "user", "content": user_message_text})
+            history.append(
+                {
+                    "role": "assistant",
+                    "content": final_answer,
+                    "sources": sources,
+                }
+            )
+            save_chat_history(project_id, history)
+
+            yield _sse_event({"type": "done"})
+        except ValueError as exc:
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "message": str(exc),
+                }
+            )
         except Exception as exc:
             yield _sse_event(
                 {

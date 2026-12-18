@@ -12,24 +12,24 @@ import { DocMindHeroLogo } from './DocMindLogo';
 
 const STARTER_CARDS = [
   {
-    icon: FileText,
-    title: 'Summarize this document',
-    subtitle: 'Get a crisp overview of the main points',
+    icon: HelpCircle,
+    title: 'Generate 5 MCQs with answers',
+    subtitle: 'Practice with A–D options, explanations & page citations',
   },
   {
     icon: ListChecks,
-    title: 'List the key takeaways',
-    subtitle: 'Highlight the most important facts',
+    title: 'Summarize key exam topics',
+    subtitle: 'High-yield overview across your lecture notes',
+  },
+  {
+    icon: FileText,
+    title: 'Create concise revision notes',
+    subtitle: 'Structured bullet notes for quick exam prep',
   },
   {
     icon: Lightbulb,
     title: 'Explain the main concepts simply',
-    subtitle: 'Break down complex ideas clearly',
-  },
-  {
-    icon: HelpCircle,
-    title: 'Generate 5 study questions',
-    subtitle: 'Test your understanding with review Q&A',
+    subtitle: 'Break down complex ideas step by step',
   },
 ];
 

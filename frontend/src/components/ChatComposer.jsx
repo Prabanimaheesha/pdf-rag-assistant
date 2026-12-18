@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Loader2, Plus } from 'lucide-react';
+import { ArrowUp, FileCheck2, Loader2, Plus } from 'lucide-react';
 
 export default function ChatComposer({
   activeProject,
   onSend,
   onAttachPdfs,
+  onOpenPastPaper,
   isStreaming,
   isUploading,
 }) {
@@ -63,17 +64,17 @@ export default function ChatComposer({
     <div className="shrink-0 bg-[#212121] px-4 pb-3 pt-2">
       <div className="mx-auto w-full max-w-3xl">
         <div className="flex items-end gap-2 rounded-3xl border border-white/[0.08] bg-[#2F2F2F] px-3 py-2.5 shadow-[0_6px_28px_rgba(0,0,0,0.3)] transition-colors focus-within:border-white/[0.18]">
-          {/* Integrated "+" attach PDF button */}
+          {/* Integrated "+" Add Lecture Notes button */}
           <button
             type="button"
             disabled={!hasProject || isUploading || isStreaming}
             onClick={() => fileInputRef.current?.click()}
             title={
               hasProject
-                ? `Add PDFs to ${activeProject.name}`
+                ? `Add Lecture Notes to ${activeProject.name}`
                 : 'Create a project first'
             }
-            aria-label="Attach PDF files"
+            aria-label="Add Lecture Notes"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#B4B4B4] transition-colors hover:bg-white/10 hover:text-[#ECECEC] disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer"
           >
             {isUploading ? (
@@ -81,6 +82,23 @@ export default function ChatComposer({
             ) : (
               <Plus className="h-[18px] w-[18px]" />
             )}
+          </button>
+
+          {/* Dedicated "Past Paper" solver button */}
+          <button
+            type="button"
+            disabled={!hasPdfs || isUploading || isStreaming}
+            onClick={onOpenPastPaper}
+            title={
+              hasPdfs
+                ? `Solve Past Paper using ${activeProject.name}'s lecture notes`
+                : 'Upload lecture notes first to solve a past paper'
+            }
+            aria-label="Solve Past Paper"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#252525] px-2.5 text-xs font-medium text-[#C8C8C8] transition-colors hover:border-[#22D3EE]/35 hover:bg-[#363636] hover:text-[#ECECEC] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/[0.08] disabled:hover:bg-[#252525] cursor-pointer"
+          >
+            <FileCheck2 className="h-3.5 w-3.5 text-[#22D3EE]" />
+            <span className="hidden sm:inline">Past Paper</span>
           </button>
 
           <input

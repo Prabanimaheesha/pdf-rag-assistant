@@ -1,7 +1,10 @@
-"""Retrieval and grounded answer generation pipeline using FAISS and Gemini."""
+"""Retrieval, study-aid generation, and multi-query past paper solver using FAISS and Gemini."""
 
 from __future__ import annotations
 
+import io
+import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,6 +13,7 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
+from pypdf import PdfReader
 
 from src.config import (
     EMBEDDING_MODEL,
@@ -24,24 +28,100 @@ NOT_FOUND_RESPONSE: str = (
     "I could not find that information in the uploaded document(s)."
 )
 
-SYSTEM_PROMPT: str = f"""You are a precise, grounded PDF document assistant.
+BROAD_STUDY_TOP_K: int = 12
+PAST_PAPER_PER_QUESTION_K: int = 4
+MAX_PAST_PAPER_QUESTIONS: int = 25
 
-Follow these strict rules when answering the user's question:
-1. Answer ONLY using the provided PDF context excerpts below. Do not use outside knowledge, assumptions, or unstated facts.
-2. If the answer is not explicitly supported by the provided context, respond clearly with:
+_BROAD_STUDY_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b("
+        r"mcqs?|multiple[\s-]?choice|quiz(?:zes)?|summari[sz](?:e|ing)|summary|"
+        r"revision|short\s+notes?|study\s+(?:guide|notes?|questions?)|"
+        r"takeaways?|key\s+(?:points?|topics?|concepts?)|overview|"
+        r"flashcards?|practice\s+questions?|exam\s+(?:topics?|prep|questions?)|"
+        r"all\s+(?:notes?|slides?|pdfs?|chapters?|lectures?)|compare|"
+        r"saranshaya|saraanshaya|keti\s+satahan|keti\s+nota|prashna|satahan"
+        r")\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(සාරාංශ|කෙටි\s*සටහන්|ප්‍රශ්න|බහුවරණ|විභාග)"),
+)
+
+SYSTEM_PROMPT: str = f"""You are DocMind, a precise, strictly grounded LMS AI study assistant.
+
+Follow these strict rules when responding to the student:
+1. STRICT GROUNDING: Base EVERY fact, definition, answer, and explanation ONLY on the retrieved lecture note excerpts below. Never use outside knowledge, assumptions, or unstated facts.
+2. OUT-OF-SCOPE REFUSAL: If the user asks about a topic that is not covered in the provided excerpts, respond clearly with:
    "{NOT_FOUND_RESPONSE}"
-3. Answer in the same language as the user's question when appropriate. If the answer is not in the context and the user asks in English, use the exact sentence above; if they ask in another language, state clearly in that language that the information could not be found in the uploaded document(s).
-4. Be concise, accurate, and directly grounded in the retrieved text."""
+   (If the user wrote in Sinhala or Singlish, state clearly in Sinhala Unicode that this information could not be found in the uploaded documents.)
+3. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived purely from the provided lecture note facts—including:
+   - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options labeled **A**, **B**, **C**, and **D**, followed by **Correct Answer**, a brief grounded **Explanation**, and an inline citation like `[filename, Page X]`.
+   - **Short notes, summaries, revision guides, and study questions**: Organize and explain concepts clearly using ONLY facts from the provided excerpts, including inline `[filename, Page X]` citations where helpful.
+4. MULTILINGUAL & SINGLISH POLISH:
+   - Respond in the same language as the user's request.
+   - **Singlish (romanized Sinhala)** rule: If the user writes in romanized Sinhala / Singlish (e.g., "mata meke mcq tikak denna", "meke saranshaya kiyanna", "me lesson eka pahadili karanna"), respond cleanly in natural, accurate **Sinhala Unicode (සිංහල)** unless they explicitly ask for English. Never reply in broken romanized Sinhala. Keep standard English technical terms, acronyms, formulas, and `[filename, Page X]` citations in English where natural.
+5. FORMATTING: Use clean, well-structured Markdown (headings, bullet lists, bold key terms) that is easy to study from."""
 
 RAG_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
     [
         ("system", SYSTEM_PROMPT),
         (
             "human",
-            "Retrieved PDF Context:\n{context}\n\nUser Question:\n{question}",
+            "Retrieved Lecture Note Context:\n{context}\n\nStudent Request:\n{question}",
         ),
     ]
 )
+
+QUESTION_EXTRACTION_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            """You extract exam questions cleanly from raw past paper text.
+
+Rules:
+1. Extract the distinct exam questions (including sub-parts like 1(a), 1(b) as logical items or grouped cleanly if tightly coupled) in exact paper order.
+2. If optional user instructions filter which questions to answer (e.g., "Only Question 1 & 2" or "Only Part A"), return ONLY those matching questions.
+3. Ignore cover-page instructions, university headers, page numbers, time/mark headers, and blank lines.
+4. Preserve the original question numbering and full question text.
+5. Return ONLY a valid JSON array of strings (no markdown code fences, no commentary). Limit to at most 25 questions.""",
+        ),
+        (
+            "human",
+            "Optional User Instructions: {instructions}\n\nPast Paper Text:\n{paper_text}",
+        ),
+    ]
+)
+
+PAST_PAPER_SOLVER_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            """You are DocMind, an exam-focused LMS AI study assistant solving a past paper strictly from the student's uploaded lecture notes.
+
+Follow these strict rules:
+1. STRICT GROUNDING: Answer each past paper question ONLY using the retrieved lecture note excerpts provided for that question. Do NOT invent facts or use outside knowledge.
+2. UNCOVERED QUESTIONS: If a specific question (or part of it) is NOT supported by the retrieved lecture note excerpts, explicitly state:
+   *Not covered in the uploaded lecture notes.* (or the clear Sinhala Unicode equivalent if answering in Sinhala). Never hallucinate an answer.
+3. INLINE CITATIONS: Include exact inline citations in the format `[filename, Page X]` for every grounded answer.
+4. EXAM-READY FORMAT: Present a clean, well-structured Markdown solution guide with a clear heading for each question, concise exam-ready answers (bullet points, definitions, comparisons, or steps as appropriate), and bold key terms.
+5. LANGUAGE & INSTRUCTIONS: Follow any optional user instructions (such as answering in Sinhala, English, or concise bullet format). If the user writes instructions in Singlish (romanized Sinhala), respond in clean **Sinhala Unicode (සිංහල)** rather than romanized Sinhala.""",
+        ),
+        (
+            "human",
+            "Past Paper: {filename}\n"
+            "Optional Instructions: {instructions}\n\n"
+            "Extracted Questions & Retrieved Lecture Note Context:\n{questions_context}",
+        ),
+    ]
+)
+
+
+def is_broad_study_query(query: str) -> bool:
+    """Return ``True`` if ``query`` requests broad study aids (MCQs, summaries, revision)."""
+    cleaned = (query or "").strip()
+    if not cleaned:
+        return False
+    return any(pattern.search(cleaned) for pattern in _BROAD_STUDY_PATTERNS)
 
 
 def create_embeddings(
@@ -91,20 +171,7 @@ def load_vectorstore(
     vectorstore_dir: str = VECTORSTORE_DIR,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
 ) -> FAISS:
-    """Load a persisted local FAISS vector store using Gemini embeddings.
-
-    Args:
-        vectorstore_dir: Directory containing ``index.faiss`` and ``index.pkl``.
-            Defaults to ``VECTORSTORE_DIR``.
-        embeddings: Optional pre-initialized ``GoogleGenerativeAIEmbeddings`` client.
-
-    Returns:
-        The loaded ``FAISS`` vector store instance.
-
-    Raises:
-        FileNotFoundError: If no FAISS index exists at ``vectorstore_dir``.
-        RuntimeError: If loading the FAISS index fails.
-    """
+    """Load a persisted local FAISS vector store using Gemini embeddings."""
     if not vectorstore_exists(vectorstore_dir):
         raise FileNotFoundError(
             f"No FAISS vector store found in '{vectorstore_dir}'. "
@@ -125,24 +192,100 @@ def load_vectorstore(
         ) from exc
 
 
+def _get_docstore_documents(vectorstore: FAISS) -> list[Document]:
+    """Safely inspect all stored ``Document`` objects in a FAISS docstore, if available."""
+    docstore = getattr(vectorstore, "docstore", None)
+    docs_dict = getattr(docstore, "_dict", None)
+    if not isinstance(docs_dict, dict):
+        return []
+    return [doc for doc in docs_dict.values() if isinstance(doc, Document)]
+
+
+def _doc_dedup_key(doc: Document) -> tuple[str, Any, str]:
+    """Build a lightweight deduplication key for a chunk ``Document``."""
+    return (
+        str(doc.metadata.get("source", "")),
+        doc.metadata.get("page", 0),
+        (doc.page_content or "").strip()[:160],
+    )
+
+
+def _balanced_broad_retrieve(
+    query: str,
+    vectorstore: FAISS,
+    target_k: int,
+) -> list[Document]:
+    """Retrieve a broader, balanced set of chunks across all PDFs in ``vectorstore``."""
+    all_stored = _get_docstore_documents(vectorstore)
+    if not all_stored:
+        return vectorstore.similarity_search(query, k=target_k)
+
+    docs_by_source: dict[str, list[Document]] = {}
+    for doc in all_stored:
+        src = str(doc.metadata.get("source", "Unknown document"))
+        docs_by_source.setdefault(src, []).append(doc)
+
+    # Single PDF: expand k directly and fill evenly if needed
+    if len(docs_by_source) <= 1:
+        effective_k = min(target_k, len(all_stored))
+        return vectorstore.similarity_search(query, k=effective_k)
+
+    # Multiple PDFs: fetch a larger ranked pool and round-robin across every PDF
+    pool_k = min(len(all_stored), max(target_k * 3, 30))
+    candidates = vectorstore.similarity_search(query, k=pool_k)
+
+    buckets: dict[str, list[Document]] = {src: [] for src in sorted(docs_by_source)}
+    for doc in candidates:
+        src = str(doc.metadata.get("source", "Unknown document"))
+        buckets.setdefault(src, []).append(doc)
+
+    # Ensure every indexed PDF contributes at least one representative chunk
+    for src, source_docs in docs_by_source.items():
+        if not buckets[src] and source_docs:
+            buckets[src].append(source_docs[0])
+
+    selected: list[Document] = []
+    seen: set[tuple[str, Any, str]] = set()
+    source_order = sorted(buckets.keys())
+
+    while len(selected) < target_k:
+        progressed = False
+        for src in source_order:
+            if len(selected) >= target_k:
+                break
+            bucket = buckets[src]
+            while bucket:
+                candidate = bucket.pop(0)
+                key = _doc_dedup_key(candidate)
+                if key not in seen:
+                    seen.add(key)
+                    selected.append(candidate)
+                    progressed = True
+                    break
+        if not progressed:
+            break
+
+    return selected
+
+
 def retrieve_relevant_chunks(
     query: str,
     vectorstore: FAISS,
     top_k: int = TOP_K,
+    auto_expand: bool = True,
 ) -> list[Document]:
-    """Retrieve the top-``k`` most similar chunks from FAISS for ``query``.
+    """Retrieve relevant chunks from FAISS, expanding evenly for broad study requests.
 
     Args:
-        query: Natural language user question.
+        query: Natural language user question or study request.
         vectorstore: Loaded ``FAISS`` vector store.
-        top_k: Maximum number of chunks to retrieve. Defaults to ``TOP_K``.
+        top_k: Base number of chunks to retrieve. Defaults to ``TOP_K``.
+        auto_expand: When ``True`` and ``query`` requests MCQs, summaries, or
+            revision notes, automatically retrieves a broader balanced set of
+            chunks (up to ``BROAD_STUDY_TOP_K``) across indexed PDFs.
 
     Returns:
-        List of matching ``Document`` chunks ordered by similarity.
-
-    Raises:
-        ValueError: If ``query`` is empty or ``top_k`` is not positive.
-        RuntimeError: If similarity search fails.
+        List of matching ``Document`` chunks.
     """
     cleaned_query = query.strip()
     if not cleaned_query:
@@ -151,6 +294,9 @@ def retrieve_relevant_chunks(
         raise ValueError("top_k must be a positive integer.")
 
     try:
+        if auto_expand and is_broad_study_query(cleaned_query):
+            target_k = max(top_k, BROAD_STUDY_TOP_K)
+            return _balanced_broad_retrieve(cleaned_query, vectorstore, target_k)
         return vectorstore.similarity_search(cleaned_query, k=top_k)
     except Exception as exc:
         raise RuntimeError(f"Failed to retrieve relevant chunks: {exc}") from exc
@@ -190,13 +336,7 @@ def format_sources(
     documents: list[Document],
     max_snippet_chars: int = 300,
 ) -> list[dict[str, Any]]:
-    """Build structured citation dictionaries from retrieved ``Document`` chunks.
-
-    Each citation dictionary contains:
-    - ``"source"``: clean filename string
-    - ``"page"``: 1-based page integer
-    - ``"snippet"``: excerpt string from the chunk
-    """
+    """Build structured deduplicated citation dicts from retrieved ``Document`` chunks."""
     citations: list[dict[str, Any]] = []
     seen: set[tuple[str, int, str]] = set()
 
@@ -247,21 +387,7 @@ def generate_answer(
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
 ) -> str:
-    """Invoke ``ChatGoogleGenerativeAI`` with the anti-hallucination prompt.
-
-    Args:
-        question: User's natural language question.
-        context_docs: Retrieved ``Document`` chunks to ground the response.
-        model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
-        llm: Optional pre-initialized ``ChatGoogleGenerativeAI`` client.
-
-    Returns:
-        Grounded answer string from Gemini.
-
-    Raises:
-        ValueError: If ``question`` is empty.
-        RuntimeError: If invoking the Gemini chat model fails.
-    """
+    """Invoke ``ChatGoogleGenerativeAI`` with the grounded LMS prompt."""
     cleaned_question = question.strip()
     if not cleaned_question:
         raise ValueError("Question must not be empty.")
@@ -293,21 +419,7 @@ def stream_answer(
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
 ) -> Iterator[str]:
-    """Stream grounded answer text chunks live from ``ChatGoogleGenerativeAI``.
-
-    Args:
-        question: User's natural language question.
-        context_docs: Retrieved ``Document`` chunks to ground the response.
-        model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
-        llm: Optional pre-initialized ``ChatGoogleGenerativeAI`` client.
-
-    Yields:
-        Text chunks as they arrive from Gemini.
-
-    Raises:
-        ValueError: If ``question`` is empty.
-        RuntimeError: If streaming from Gemini fails.
-    """
+    """Stream grounded answer text chunks live from ``ChatGoogleGenerativeAI``."""
     cleaned_question = question.strip()
     if not cleaned_question:
         raise ValueError("Question must not be empty.")
@@ -348,24 +460,7 @@ def prepare_rag_stream(
     llm: ChatGoogleGenerativeAI | None = None,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
 ) -> tuple[Iterator[str], list[dict[str, Any]]]:
-    """Retrieve top chunks once and return a live token stream with structured citations.
-
-    Args:
-        question: Natural language query about the indexed PDF(s).
-        vectorstore_dir: Directory containing the saved FAISS index. Ignored if
-            ``vectorstore`` is passed directly. Defaults to ``VECTORSTORE_DIR``.
-        top_k: Number of top chunks to retrieve. Defaults to ``TOP_K``.
-        vectorstore: Optional cached ``FAISS`` instance to reuse across queries.
-        model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
-        llm: Optional cached ``ChatGoogleGenerativeAI`` client.
-        embeddings: Optional cached ``GoogleGenerativeAIEmbeddings`` client.
-
-    Returns:
-        A tuple ``(token_stream, sources)`` where:
-        - ``token_stream`` yields answer text chunks live as Gemini streams them.
-        - ``sources`` is a list of citation dicts with ``"source"``, ``"page"``,
-          and ``"snippet"``.
-    """
+    """Retrieve relevant chunks once and return a live token stream with citations."""
     cleaned_question = question.strip()
     if not cleaned_question:
         raise ValueError("Question must not be empty.")
@@ -395,24 +490,7 @@ def ask_question(
     llm: ChatGoogleGenerativeAI | None = None,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
 ) -> dict[str, Any]:
-    """Run retrieval and grounded generation for a user question.
-
-    Args:
-        question: Natural language query about the indexed PDF(s).
-        vectorstore_dir: Directory containing the saved FAISS index. Ignored if
-            ``vectorstore`` is passed directly. Defaults to ``VECTORSTORE_DIR``.
-        top_k: Number of top chunks to retrieve. Defaults to ``TOP_K``.
-        vectorstore: Optional pre-loaded ``FAISS`` instance to reuse across queries.
-        model_name: Gemini chat model name. Defaults to ``LLM_MODEL`` from config.
-        llm: Optional pre-initialized ``ChatGoogleGenerativeAI`` client.
-        embeddings: Optional pre-initialized ``GoogleGenerativeAIEmbeddings`` client.
-
-    Returns:
-        Dictionary with keys:
-        - ``"answer"`` (``str``): Grounded Gemini response.
-        - ``"sources"`` (``list[dict[str, Any]]``): Citation entries with
-          ``"source"`` (str), ``"page"`` (1-based int), and ``"snippet"`` (str).
-    """
+    """Run retrieval and grounded generation for a user question."""
     cleaned_question = question.strip()
     if not cleaned_question:
         raise ValueError("Question must not be empty.")
@@ -435,3 +513,203 @@ def ask_question(
         "answer": answer,
         "sources": sources,
     }
+
+
+# ===== Dedicated Multi-Query Past Paper Solver =====
+def extract_past_paper_text(
+    pdf_bytes: bytes,
+    filename: str = "past_paper.pdf",
+) -> str:
+    """Extract selectable text from an uploaded past paper PDF without indexing it.
+
+    Raises:
+        ValueError: If the file is corrupted, encrypted, or has no selectable text
+            (e.g., a scanned image-only PDF).
+    """
+    if not pdf_bytes:
+        raise ValueError(f"The uploaded past paper '{filename}' is empty.")
+
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        page_texts: list[str] = []
+        for idx, page in enumerate(reader.pages, start=1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                page_texts.append(f"[Page {idx}]\n{text}")
+    except Exception as exc:
+        raise ValueError(
+            f"Could not open past paper '{filename}'. "
+            "Please make sure the PDF is not corrupted or password-protected."
+        ) from exc
+
+    if not page_texts:
+        raise ValueError(
+            f"No selectable text was found in '{filename}'. "
+            "Past Paper Solver requires a text-based PDF (scanned image-only PDFs cannot be read)."
+        )
+
+    return "\n\n".join(page_texts)
+
+
+def _parse_extracted_questions(raw_output: str) -> list[str]:
+    """Parse Gemini's JSON array of past paper questions with safe fallbacks."""
+    cleaned = (raw_output or "").strip()
+    if not cleaned:
+        return []
+
+    # Strip optional markdown code fences
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+
+    # Attempt direct JSON parse or extract first JSON array block
+    json_candidates = [cleaned]
+    array_match = re.search(r"\[[\s\S]*\]", cleaned)
+    if array_match:
+        json_candidates.append(array_match.group(0))
+
+    for candidate in json_candidates:
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, list):
+                questions = [
+                    " ".join(str(item).split())
+                    for item in parsed
+                    if str(item).strip()
+                ]
+                if questions:
+                    return questions[:MAX_PAST_PAPER_QUESTIONS]
+        except json.JSONDecodeError:
+            continue
+
+    # Fallback: split non-empty lines
+    lines = [
+        line.strip().lstrip("-•* ").strip()
+        for line in cleaned.splitlines()
+        if line.strip()
+    ]
+    return lines[:MAX_PAST_PAPER_QUESTIONS]
+
+
+def extract_past_paper_questions(
+    paper_text: str,
+    instructions: str = "",
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+) -> list[str]:
+    """Use Gemini to parse an ordered list of questions from past paper text."""
+    cleaned_text = (paper_text or "").strip()
+    if not cleaned_text:
+        raise ValueError("Past paper text is empty.")
+
+    chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+    chain = QUESTION_EXTRACTION_PROMPT | chat_model
+
+    # Cap extremely long papers defensively to stay well within prompt limits
+    truncated_text = cleaned_text[:40000]
+    cleaned_instructions = (instructions or "").strip() or "None"
+
+    try:
+        response = chain.invoke(
+            {
+                "instructions": cleaned_instructions,
+                "paper_text": truncated_text,
+            }
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Failed to parse questions from the past paper: {exc}"
+        ) from exc
+
+    questions = _parse_extracted_questions(_extract_response_text(response.content))
+    if not questions:
+        raise ValueError(
+            "No matching questions could be extracted from the uploaded past paper."
+        )
+    return questions
+
+
+def prepare_past_paper_stream(
+    pdf_bytes: bytes,
+    filename: str = "past_paper.pdf",
+    instructions: str = "",
+    vectorstore_dir: str = VECTORSTORE_DIR,
+    vectorstore: FAISS | None = None,
+    per_question_k: int = PAST_PAPER_PER_QUESTION_K,
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+    embeddings: GoogleGenerativeAIEmbeddings | None = None,
+) -> tuple[Iterator[str], list[dict[str, Any]], list[str]]:
+    """Run multi-query RAG to solve a past paper strictly from project lecture notes.
+
+    The uploaded past paper is parsed in-memory and is NEVER added to the
+    project's FAISS lecture-note store.
+
+    Returns:
+        ``(token_stream, sources, extracted_questions)``
+    """
+    paper_text = extract_past_paper_text(pdf_bytes, filename=filename)
+
+    store = (
+        vectorstore
+        if vectorstore is not None
+        else load_vectorstore(vectorstore_dir, embeddings=embeddings)
+    )
+    chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+
+    questions = extract_past_paper_questions(
+        paper_text,
+        instructions=instructions,
+        model_name=model_name,
+        llm=chat_model,
+    )
+
+    all_retrieved_docs: list[Document] = []
+    per_question_blocks: list[str] = []
+
+    for idx, question in enumerate(questions, start=1):
+        docs = retrieve_relevant_chunks(
+            question,
+            store,
+            top_k=per_question_k,
+            auto_expand=False,
+        )
+        all_retrieved_docs.extend(docs)
+        ctx = format_context(docs)
+        if not ctx:
+            ctx = "No relevant lecture note excerpts found."
+        per_question_blocks.append(
+            f"### Extracted Question {idx}\n{question}\n\n"
+            f"Relevant Lecture Note Excerpts:\n{ctx}"
+        )
+
+    sources = format_sources(all_retrieved_docs)
+    questions_context = "\n\n====================================\n\n".join(
+        per_question_blocks
+    )
+    cleaned_instructions = (instructions or "").strip() or "Answer all extracted questions clearly."
+
+    def _solution_stream() -> Iterator[str]:
+        chain = PAST_PAPER_SOLVER_PROMPT | chat_model
+        yielded_any = False
+        try:
+            for chunk in chain.stream(
+                {
+                    "filename": filename,
+                    "instructions": cleaned_instructions,
+                    "questions_context": questions_context,
+                }
+            ):
+                text = _extract_chunk_text(chunk.content)
+                if text:
+                    yielded_any = True
+                    yield text
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to stream past paper solutions from Gemini: {exc}"
+            ) from exc
+
+        if not yielded_any:
+            yield NOT_FOUND_RESPONSE
+
+    return _solution_stream(), sources, questions

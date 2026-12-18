@@ -104,32 +104,10 @@ export async function clearChatHistory(projectId) {
   return res.json();
 }
 
-/**
- * Stream live grounded tokens & citations from POST /api/projects/{id}/chat/stream
- */
-export async function streamProjectChat(
-  projectId,
-  question,
-  { onToken, onSources, onDone, onError, signal } = {}
+async function consumeSseStream(
+  res,
+  { onToken, onSources, onDone, onError } = {}
 ) {
-  const res = await fetch(
-    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat/stream`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      },
-      body: JSON.stringify({ question }),
-      signal,
-    }
-  );
-
-  if (!res.ok) {
-    const msg = await parseError(res, 'Could not generate a response right now.');
-    throw new Error(msg);
-  }
-
   if (!res.body) {
     throw new Error('Streaming is not supported by this browser.');
   }
@@ -178,7 +156,6 @@ export async function streamProjectChat(
     }
   }
 
-  // Flush any trailing line left in buffer
   buffer += decoder.decode();
   if (buffer.trim()) {
     for (const line of buffer.split(/\r?\n/)) {
@@ -189,4 +166,66 @@ export async function streamProjectChat(
   if (!finished) {
     onDone?.();
   }
+}
+
+/**
+ * Stream live grounded tokens & citations from POST /api/projects/{id}/chat/stream
+ */
+export async function streamProjectChat(
+  projectId,
+  question,
+  { onToken, onSources, onDone, onError, signal } = {}
+) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat/stream`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ question }),
+      signal,
+    }
+  );
+
+  if (!res.ok) {
+    const msg = await parseError(res, 'Could not generate a response right now.');
+    throw new Error(msg);
+  }
+
+  await consumeSseStream(res, { onToken, onSources, onDone, onError });
+}
+
+/**
+ * Stream grounded past paper solutions from POST /api/projects/{id}/solve-paper/stream
+ */
+export async function streamSolvePastPaper(
+  projectId,
+  file,
+  instructions = '',
+  { onToken, onSources, onDone, onError, signal } = {}
+) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('instructions', instructions || '');
+
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/solve-paper/stream`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'text/event-stream',
+      },
+      body: formData,
+      signal,
+    }
+  );
+
+  if (!res.ok) {
+    const msg = await parseError(res, 'Could not solve the past paper right now.');
+    throw new Error(msg);
+  }
+
+  await consumeSseStream(res, { onToken, onSources, onDone, onError });
 }
