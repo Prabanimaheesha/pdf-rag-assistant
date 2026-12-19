@@ -48,6 +48,12 @@ function preparePrintBodyHtml(sourceElement) {
   // Strip interactive-only controls marked data-no-print="true"
   clone.querySelectorAll('[data-no-print="true"]').forEach((el) => el.remove());
 
+  // Reset any interactive zoom scale on Mermaid diagrams so they print at clean 100% scale
+  clone.querySelectorAll('.docmind-mermaid-stage').forEach((stage) => {
+    stage.style.transform = 'none';
+    stage.style.minWidth = '0';
+  });
+
   // Normalize clickable citation buttons into tidy inline print badges
   clone.querySelectorAll('button').forEach((btn) => {
     const span = document.createElement('span');
@@ -238,8 +244,65 @@ export function exportMessageAsPdf({
       border-top: 1px solid #e2e8f0;
       margin: 12px 0;
     }
-    .content svg {
+    .content svg:not(.docmind-mermaid-svg) {
       display: none !important;
+    }
+    .docmind-mermaid-print-wrap {
+      background: #f8fafc !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 10px !important;
+      padding: 14px !important;
+      margin: 12px 0 !important;
+      overflow: visible !important;
+      break-inside: avoid;
+    }
+    .docmind-mermaid-stage {
+      display: flex !important;
+      justify-content: center !important;
+      transform: none !important;
+    }
+    .content svg.docmind-mermaid-svg {
+      display: block !important;
+      max-width: 100% !important;
+      height: auto !important;
+      margin: 0 auto !important;
+      background: transparent !important;
+    }
+    /* Ensure dark-themed Mermaid SVGs remain crisp and readable on white PDF paper */
+    .content svg.docmind-mermaid-svg text,
+    .content svg.docmind-mermaid-svg tspan,
+    .content svg.docmind-mermaid-svg .nodeLabel,
+    .content svg.docmind-mermaid-svg .edgeLabel,
+    .content svg.docmind-mermaid-svg foreignObject,
+    .content svg.docmind-mermaid-svg foreignObject * {
+      color: #0f172a !important;
+      fill: #0f172a !important;
+    }
+    .content svg.docmind-mermaid-svg .node rect,
+    .content svg.docmind-mermaid-svg .node polygon,
+    .content svg.docmind-mermaid-svg .node circle,
+    .content svg.docmind-mermaid-svg .node path,
+    .content svg.docmind-mermaid-svg .mindmap-node rect,
+    .content svg.docmind-mermaid-svg .mindmap-node circle,
+    .content svg.docmind-mermaid-svg .mindmap-node path {
+      fill: #e0f2fe !important;
+      stroke: #0284c7 !important;
+      stroke-width: 1.5px !important;
+    }
+    .content svg.docmind-mermaid-svg .edgePath path,
+    .content svg.docmind-mermaid-svg .flowchart-link,
+    .content svg.docmind-mermaid-svg line.edge {
+      stroke: #334155 !important;
+    }
+    .content svg.docmind-mermaid-svg .marker,
+    .content svg.docmind-mermaid-svg marker path {
+      fill: #334155 !important;
+      stroke: #334155 !important;
+    }
+    .content svg.docmind-mermaid-svg .edgeLabel rect,
+    .content svg.docmind-mermaid-svg .labelBkg {
+      fill: #f8fafc !important;
+      background-color: #f8fafc !important;
     }
     .print-cite-part {
       font-size: 8.5pt;

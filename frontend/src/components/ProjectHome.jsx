@@ -42,6 +42,12 @@ const STUDY_ACTION_CHIPS = [
     prompt:
       'Identify and briefly summarize the most likely high-priority exam topics from these notes.',
   },
+  {
+    emoji: '🗺️',
+    label: 'Visual Mind Map',
+    prompt:
+      'Create a clear visual mind map summarizing the main topics and key relationships in these lecture notes.',
+  },
 ];
 
 const STARTER_CARDS = [

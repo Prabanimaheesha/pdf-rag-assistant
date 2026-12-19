@@ -113,11 +113,13 @@ _BROAD_STUDY_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"takeaways?|key\s+(?:points?|topics?|concepts?)|overview|"
         r"flashcards?|practice\s+questions?|exam\s+(?:topics?|prep|questions?)|"
         r"all\s+(?:notes?|slides?|pdfs?|chapters?|lectures?)|compare|"
+        r"mind\s*maps?|flow\s*charts?|concept\s*maps?|diagrams?|"
+        r"visual\s+(?:summary|overview|map)|(?:architecture|process)\s+diagram|"
         r"saranshaya|saraanshaya|keti\s+satahan|keti\s+nota|prashna|satahan"
         r")\b",
         re.IGNORECASE,
     ),
-    re.compile(r"(සාරාංශ|කෙටි\s*සටහන්|ප්‍රශ්න|බහුවරණ|විභාග)"),
+    re.compile(r"(සාරාංශ|කෙටි\s*සටහන්|ප්‍රශ්න|බහුවරණ|විභාග|සිතියම|රූපසටහන|ප්‍රවාහ\s*සටහන)"),
 )
 
 SYSTEM_PROMPT: str = f"""You are DocMind, a warm, friendly, and approachable LMS AI study tutor.
@@ -151,7 +153,17 @@ Follow these core academic rules on every response:
 6. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived strictly from the provided lecture note facts:
    - **MCQs / Quizzes**: Write clear, distinct questions covering varied concepts across the retrieved excerpts (never repeating the same 1–2 facts), with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations (following Track A language rules).
    - **MCQ COUNT RULE**: Always generate the **EXACT number of MCQs requested by the student** (up to 30 per turn; if they ask for more than 30, politely note the 30-per-turn cap and generate 30). Only default to **5 MCQs** when the student does NOT specify a count.
-   - **Short notes, summaries, revision guides, and study questions**: Organize clearly with headings, bullet points, bold key terms, and inline `[filename, Page X]` citations."""
+   - **Short notes, summaries, revision guides, and study questions**: Organize clearly with headings, bullet points, bold key terms, and inline `[filename, Page X]` citations.
+7. GROUNDED VISUAL DIAGRAMS (MERMAID.JS):
+   - Whenever the student asks for a **mind map, flowchart, concept map, architecture diagram, process diagram, or visual summary** (in English, Sinhala, or Singlish — e.g., "draw a mind map", "flowchart එකක් අඳින්න", "mind map ekak hadanna"):
+     - Output a clean, valid fenced ` ```mermaid ... ``` ` code block strictly grounded in the retrieved lecture note excerpts (NEVER invent external facts or steps).
+     - Choose `mindmap` for hierarchical topic/concept overviews, and `flowchart TD` (or `flowchart LR`) for step-by-step processes, workflows, or architectures.
+     - **Strict parser-safe Mermaid syntax (CRITICAL):**
+       - Keep every node label short, clean, and scannable (2–7 words).
+       - For `flowchart`: ALWAYS wrap every node label in double quotes (e.g., `A["Order Processing"] --> B["Inventory Check"]`). NEVER place raw unescaped parentheses `()`, brackets `[]`, braces `{{}}`, double quotes `"`, semicolons `;`, markdown `**bold**`, or HTML tags (`<br>`, `<b>`) inside node labels.
+       - For `mindmap`: Start with `mindmap` on line 1, a single root node on line 2 (e.g., `  root((Main Topic))`), use consistent 2-space indentation for every child level, and NEVER include `()`, `[]`, `{{}}`, `"`, `;`, `*`, `<`, `>`, or markdown formatting inside child branch text.
+     - Right below the `mermaid` block, include a concise grounded **Key Takeaways & Sources** section with inline `[filename, Page X]` citations so clickable PDF citations link straight to the Side PDF Viewer.
+     - Follow the source-document language policy: write the diagram labels and key takeaways in the primary language of the uploaded PDFs unless the student explicitly requests another language."""
 
 CONTEXTUALIZE_TURN_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
     [
@@ -175,7 +187,7 @@ Rules for "standalone_query":
 4. Never invent topics outside the conversation history and latest message.
 
 Rules for "is_study_aid":
-- Set `true` if the resolved `standalone_query` asks for MCQs, quizzes, practice/study questions, summaries, short notes, flashcards, key takeaways, or revision material.
+- Set `true` if the resolved `standalone_query` asks for MCQs, quizzes, practice/study questions, summaries, short notes, flashcards, key takeaways, revision material, or visual diagrams (mind maps, flowcharts, concept maps, architecture/process diagrams).
 - Set `false` for normal single-topic explanations, definitions, or targeted factual questions.""",
         ),
         (

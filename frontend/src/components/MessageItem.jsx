@@ -20,6 +20,7 @@ import { downloadMarkdown, exportMessageAsPdf } from '../utils/exportGuide';
 import { parseMcqSet } from '../utils/mcqParser';
 import { DocMindAvatar } from './DocMindLogo';
 import InteractiveMcqQuiz from './InteractiveMcqQuiz';
+import MermaidDiagram from './MermaidDiagram';
 
 function trimExcerpt(text, maxChars = 190) {
   const clean = (text || '').replace(/\s+/g, ' ').trim();
@@ -153,6 +154,25 @@ export default function MessageItem({
           </a>
         );
       },
+      pre: ({ children, ...props }) => {
+        const child = Array.isArray(children) ? children[0] : children;
+        const childClass = child?.props?.className || '';
+        if (/\blanguage-mermaid\b/i.test(childClass)) {
+          const childContent = child?.props?.children;
+          const mermaidText = Array.isArray(childContent)
+            ? childContent.map((c) => (typeof c === 'string' ? c : '')).join('')
+            : typeof childContent === 'string'
+              ? childContent
+              : '';
+          return (
+            <MermaidDiagram
+              code={mermaidText}
+              isStreaming={isStreaming}
+            />
+          );
+        }
+        return <pre {...props}>{children}</pre>;
+      },
       code: ({ className, children, ...props }) => {
         const isInlineCode = !className;
         const rawText = Array.isArray(children)
@@ -179,7 +199,7 @@ export default function MessageItem({
         );
       },
     }),
-    [handleOpenPage]
+    [handleOpenPage, isStreaming]
   );
 
   const renderMarkdownBlock = useCallback(
