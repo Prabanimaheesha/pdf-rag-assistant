@@ -6,18 +6,22 @@ import {
   Loader2,
   PanelLeftOpen,
   SlidersHorizontal,
+  SquarePen,
   X,
 } from 'lucide-react';
 import {
-  clearChatHistory,
+  createChat,
   createProject,
+  deleteChat,
   deleteProject,
-  getChatHistory,
+  getChat,
   getDefaultRules,
+  listChats,
   listProjects,
   removeProjectPdf,
-  streamProjectChat,
-  streamSolvePastPaper,
+  renameChat,
+  streamChatMessage,
+  streamSolvePastPaperInChat,
   updateProjectRules,
   uploadProjectPdfs,
 } from './api/docmindApi';
@@ -30,6 +34,7 @@ import {
   PastPaperModal,
   ProjectRulesModal,
 } from './components/Modals';
+import ProjectHome from './components/ProjectHome';
 import Sidebar from './components/Sidebar';
 
 function formatPdfBadge(count) {
@@ -40,16 +45,20 @@ function formatPdfBadge(count) {
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [projects, setProjects] = useState([]);
+  const [chatsByProject, setChatsByProject] = useState({});
+  const [expandedProjects, setExpandedProjects] = useState({});
   const [activeProjectId, setActiveProjectId] = useState(null);
+  const [activeChatId, setActiveChatId] = useState(null); // null => Project Home / New Chat View
   const [selectedPdf, setSelectedPdf] = useState(null);
   const [defaultRules, setDefaultRules] = useState([]);
   const [messages, setMessages] = useState([]);
+
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [removingFilename, setRemovingFilename] = useState(null);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [banner, setBanner] = useState(null); // { type: 'error' | 'info', text: string }
+  const [banner, setBanner] = useState(null);
 
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
   const [pastPaperModalOpen, setPastPaperModalOpen] = useState(false);
@@ -58,31 +67,58 @@ export default function App() {
 
   const messagesEndRef = useRef(null);
   const abortControllerRef = useRef(null);
+  // Skip refetching chat messages right after we freshly create a chat and start streaming into it
+  const skipNextChatFetchRef = useRef(null);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || null,
     [projects, activeProjectId]
   );
 
-  // Smooth auto-scroll on new messages or streaming tokens
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, isStreaming]);
+  const activeProjectChats = useMemo(
+    () => (activeProjectId ? chatsByProject[activeProjectId] || [] : []),
+    [chatsByProject, activeProjectId]
+  );
 
-  // Initial load of projects & read-only default academic rules
+  // Smooth auto-scroll inside active chat view
+  useEffect(() => {
+    if (activeChatId) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [messages, isStreaming, activeChatId]);
+
+  // Initial load: projects, nested chats for each project, and read-only default rules
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [data, rules] = await Promise.all([
+        const [projectList, rules] = await Promise.all([
           listProjects(),
           getDefaultRules().catch(() => []),
         ]);
         if (cancelled) return;
-        setProjects(data);
+
+        setProjects(projectList);
         setDefaultRules(Array.isArray(rules) ? rules : []);
-        if (data.length > 0) {
-          setActiveProjectId(data[0].id);
+
+        const chatEntries = await Promise.all(
+          projectList.map(async (proj) => {
+            try {
+              const chats = await listChats(proj.id);
+              return [proj.id, Array.isArray(chats) ? chats : []];
+            } catch {
+              return [proj.id, []];
+            }
+          })
+        );
+        if (cancelled) return;
+
+        setChatsByProject(Object.fromEntries(chatEntries));
+        if (projectList.length > 0) {
+          const firstId = projectList[0].id;
+          setActiveProjectId(firstId);
+          setActiveChatId(null); // Open Project Home cleanly on launch
+          setExpandedProjects({ [firstId]: true });
         }
       } catch (err) {
         if (!cancelled) {
@@ -100,15 +136,19 @@ export default function App() {
     };
   }, []);
 
-  // Reset PDF scope and load chat history whenever active project changes
+  // Load messages when activeChatId changes (unless we just created it for live streaming)
   useEffect(() => {
-    setSelectedPdf(null);
-    if (!activeProjectId) {
+    if (!activeProjectId || !activeChatId) {
       setMessages([]);
+      setIsLoadingChat(false);
       return;
     }
 
-    // Abort any active stream if user switches projects
+    if (skipNextChatFetchRef.current === activeChatId) {
+      skipNextChatFetchRef.current = null;
+      return;
+    }
+
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -119,9 +159,9 @@ export default function App() {
     setIsLoadingChat(true);
     (async () => {
       try {
-        const history = await getChatHistory(activeProjectId);
+        const chatData = await getChat(activeProjectId, activeChatId);
         if (!cancelled) {
-          setMessages(Array.isArray(history) ? history : []);
+          setMessages(Array.isArray(chatData?.messages) ? chatData.messages : []);
         }
       } catch (err) {
         if (!cancelled) {
@@ -136,33 +176,134 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeProjectId]);
+  }, [activeProjectId, activeChatId]);
 
-  const handleCreateProject = useCallback(async (name) => {
-    const created = await createProject(name);
-    setProjects((prev) => [created, ...prev]);
-    setActiveProjectId(created.id);
-    setMessages([]);
-    setBanner(null);
+  const abortActiveStream = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setIsStreaming(false);
+    }
   }, []);
+
+  const handleToggleExpandProject = useCallback((projectId) => {
+    setExpandedProjects((prev) => ({
+      ...prev,
+      [projectId]: !prev[projectId],
+    }));
+  }, []);
+
+  const handleOpenProjectHome = useCallback(
+    (projectId) => {
+      abortActiveStream();
+      if (projectId !== activeProjectId) {
+        setSelectedPdf(null);
+      }
+      setActiveProjectId(projectId);
+      setActiveChatId(null);
+      setMessages([]);
+      setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
+      setBanner(null);
+    },
+    [activeProjectId, abortActiveStream]
+  );
+
+  const handleSelectChat = useCallback(
+    (projectId, chatId) => {
+      if (projectId === activeProjectId && chatId === activeChatId) return;
+      abortActiveStream();
+      if (projectId !== activeProjectId) {
+        setSelectedPdf(null);
+      }
+      setActiveProjectId(projectId);
+      setActiveChatId(chatId);
+      setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
+      setBanner(null);
+    },
+    [activeProjectId, activeChatId, abortActiveStream]
+  );
+
+  const handleCreateProject = useCallback(
+    async (name) => {
+      abortActiveStream();
+      const created = await createProject(name);
+      setProjects((prev) => [created, ...prev]);
+      setChatsByProject((prev) => ({ ...prev, [created.id]: [] }));
+      setExpandedProjects((prev) => ({ ...prev, [created.id]: true }));
+      setActiveProjectId(created.id);
+      setActiveChatId(null);
+      setSelectedPdf(null);
+      setMessages([]);
+      setBanner(null);
+    },
+    [abortActiveStream]
+  );
 
   const handleDeleteProject = useCallback(
     async (projectId) => {
       try {
+        abortActiveStream();
         await deleteProject(projectId);
         setProjects((prev) => {
           const remaining = prev.filter((p) => p.id !== projectId);
           if (activeProjectId === projectId) {
-            setActiveProjectId(remaining.length > 0 ? remaining[0].id : null);
+            const nextId = remaining.length > 0 ? remaining[0].id : null;
+            setActiveProjectId(nextId);
+            setActiveChatId(null);
+            setSelectedPdf(null);
+            setMessages([]);
+            if (nextId) {
+              setExpandedProjects((exp) => ({ ...exp, [nextId]: true }));
+            }
           }
           return remaining;
+        });
+        setChatsByProject((prev) => {
+          const next = { ...prev };
+          delete next[projectId];
+          return next;
         });
         setBanner(null);
       } catch (err) {
         setBanner({ type: 'error', text: err.message });
       }
     },
-    [activeProjectId]
+    [activeProjectId, abortActiveStream]
+  );
+
+  const handleRenameChat = useCallback(async (projectId, chatId, newTitle) => {
+    try {
+      const updated = await renameChat(projectId, chatId, newTitle);
+      setChatsByProject((prev) => ({
+        ...prev,
+        [projectId]: (prev[projectId] || []).map((c) =>
+          c.id === chatId ? { ...c, title: updated.title } : c
+        ),
+      }));
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message });
+    }
+  }, []);
+
+  const handleDeleteChat = useCallback(
+    async (projectId, chatId) => {
+      try {
+        if (projectId === activeProjectId && chatId === activeChatId) {
+          abortActiveStream();
+          setActiveChatId(null);
+          setMessages([]);
+        }
+        await deleteChat(projectId, chatId);
+        setChatsByProject((prev) => ({
+          ...prev,
+          [projectId]: (prev[projectId] || []).filter((c) => c.id !== chatId),
+        }));
+        setBanner(null);
+      } catch (err) {
+        setBanner({ type: 'error', text: err.message });
+      }
+    },
+    [activeProjectId, activeChatId, abortActiveStream]
   );
 
   const handleUploadPdfs = useCallback(
@@ -223,16 +364,46 @@ export default function App() {
     );
   }, []);
 
-  const handleClearChat = useCallback(async () => {
-    if (!activeProjectId) return;
-    try {
-      await clearChatHistory(activeProjectId);
-      setMessages([]);
-      setBanner(null);
-    } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    }
-  }, [activeProjectId]);
+  // Helper to update a chat's title/timestamp/position in sidebar immediately
+  const bumpChatInSidebar = useCallback((projectId, chatId, patch = {}) => {
+    setChatsByProject((prev) => {
+      const list = prev[projectId] || [];
+      const existing = list.find((c) => c.id === chatId);
+      if (!existing) return prev;
+      const updated = {
+        ...existing,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        [projectId]: [updated, ...list.filter((c) => c.id !== chatId)],
+      };
+    });
+  }, []);
+
+  const ensureTargetChat = useCallback(
+    async (projectId) => {
+      if (activeChatId) return activeChatId;
+      const created = await createChat(projectId, 'New Chat');
+      const summary = {
+        id: created.id,
+        title: created.title,
+        created_at: created.created_at,
+        updated_at: created.updated_at,
+        message_count: 0,
+      };
+      skipNextChatFetchRef.current = created.id;
+      setChatsByProject((prev) => ({
+        ...prev,
+        [projectId]: [summary, ...(prev[projectId] || [])],
+      }));
+      setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
+      setActiveChatId(created.id);
+      return created.id;
+    },
+    [activeChatId]
+  );
 
   const handleSendMessage = useCallback(
     async (question) => {
@@ -243,7 +414,15 @@ export default function App() {
       setBanner(null);
       setIsStreaming(true);
 
-      // Optimistically append user message + empty assistant placeholder
+      let targetChatId;
+      try {
+        targetChatId = await ensureTargetChat(activeProjectId);
+      } catch (err) {
+        setBanner({ type: 'error', text: err.message || 'Could not start chat.' });
+        setIsStreaming(false);
+        return;
+      }
+
       setMessages((prev) => [
         ...prev,
         { role: 'user', content: cleaned },
@@ -254,7 +433,7 @@ export default function App() {
       abortControllerRef.current = controller;
 
       try {
-        await streamProjectChat(activeProjectId, cleaned, {
+        await streamChatMessage(activeProjectId, targetChatId, cleaned, {
           selectedPdf,
           signal: controller.signal,
           onToken: (token) => {
@@ -282,6 +461,9 @@ export default function App() {
               return next;
             });
           },
+          onTitle: (newTitle) => {
+            bumpChatInSidebar(activeProjectId, targetChatId, { title: newTitle });
+          },
           onError: (errMsg) => {
             setBanner({ type: 'error', text: errMsg });
             setMessages((prev) => {
@@ -293,7 +475,7 @@ export default function App() {
             });
           },
           onDone: () => {
-            // Stream finalized & persisted on backend
+            bumpChatInSidebar(activeProjectId, targetChatId);
           },
         });
       } catch (err) {
@@ -317,7 +499,7 @@ export default function App() {
         setIsStreaming(false);
       }
     },
-    [activeProjectId, isStreaming, selectedPdf]
+    [activeProjectId, isStreaming, selectedPdf, ensureTargetChat, bumpChatInSidebar]
   );
 
   const handleSolvePastPaper = useCallback(
@@ -331,6 +513,15 @@ export default function App() {
       setBanner(null);
       setIsStreaming(true);
 
+      let targetChatId;
+      try {
+        targetChatId = await ensureTargetChat(activeProjectId);
+      } catch (err) {
+        setBanner({ type: 'error', text: err.message || 'Could not start chat.' });
+        setIsStreaming(false);
+        return;
+      }
+
       setMessages((prev) => [
         ...prev,
         { role: 'user', content: userBubble },
@@ -341,46 +532,56 @@ export default function App() {
       abortControllerRef.current = controller;
 
       try {
-        await streamSolvePastPaper(activeProjectId, file, cleanedInstructions, {
-          signal: controller.signal,
-          onToken: (token) => {
-            setMessages((prev) => {
-              if (prev.length === 0) return prev;
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last.role === 'assistant') {
-                next[next.length - 1] = {
-                  ...last,
-                  content: (last.content || '') + token,
-                };
-              }
-              return next;
-            });
-          },
-          onSources: (sources) => {
-            setMessages((prev) => {
-              if (prev.length === 0) return prev;
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last.role === 'assistant') {
-                next[next.length - 1] = { ...last, sources };
-              }
-              return next;
-            });
-          },
-          onError: (errMsg) => {
-            setBanner({ type: 'error', text: errMsg });
-            setMessages((prev) => {
-              // Remove empty assistant placeholder and unsaved past-paper bubble on error
-              const last = prev[prev.length - 1];
-              if (last?.role === 'assistant' && !last.content) {
-                return prev.slice(0, -2);
-              }
-              return prev;
-            });
-          },
-          onDone: () => {},
-        });
+        await streamSolvePastPaperInChat(
+          activeProjectId,
+          targetChatId,
+          file,
+          cleanedInstructions,
+          {
+            signal: controller.signal,
+            onToken: (token) => {
+              setMessages((prev) => {
+                if (prev.length === 0) return prev;
+                const next = [...prev];
+                const last = next[next.length - 1];
+                if (last.role === 'assistant') {
+                  next[next.length - 1] = {
+                    ...last,
+                    content: (last.content || '') + token,
+                  };
+                }
+                return next;
+              });
+            },
+            onSources: (sources) => {
+              setMessages((prev) => {
+                if (prev.length === 0) return prev;
+                const next = [...prev];
+                const last = next[next.length - 1];
+                if (last.role === 'assistant') {
+                  next[next.length - 1] = { ...last, sources };
+                }
+                return next;
+              });
+            },
+            onTitle: (newTitle) => {
+              bumpChatInSidebar(activeProjectId, targetChatId, { title: newTitle });
+            },
+            onError: (errMsg) => {
+              setBanner({ type: 'error', text: errMsg });
+              setMessages((prev) => {
+                const last = prev[prev.length - 1];
+                if (last?.role === 'assistant' && !last.content) {
+                  return prev.slice(0, -2);
+                }
+                return prev;
+              });
+            },
+            onDone: () => {
+              bumpChatInSidebar(activeProjectId, targetChatId);
+            },
+          }
+        );
       } catch (err) {
         if (err.name !== 'AbortError') {
           setBanner({
@@ -402,11 +603,12 @@ export default function App() {
         setIsStreaming(false);
       }
     },
-    [activeProjectId, isStreaming, selectedPdf]
+    [activeProjectId, isStreaming, ensureTargetChat, bumpChatInSidebar]
   );
 
   const activePdfCount = activeProject?.pdfs?.length ?? 0;
   const hasCustomRules = Boolean(activeProject?.custom_rules?.trim());
+  const isInActiveChat = Boolean(activeProject && activeChatId);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#212121] text-[#ECECEC]">
@@ -415,23 +617,23 @@ export default function App() {
         isOpen={sidebarOpen}
         onCollapse={() => setSidebarOpen(false)}
         projects={projects}
+        chatsByProject={chatsByProject}
+        expandedProjects={expandedProjects}
+        onToggleExpandProject={handleToggleExpandProject}
         activeProject={activeProject}
+        activeChatId={activeChatId}
         selectedPdf={selectedPdf}
         onSelectPdf={(filename) => setSelectedPdf(filename)}
-        onSelectProject={(id) => {
-          setActiveProjectId(id);
-          setSelectedPdf(null);
-          setBanner(null);
-        }}
+        onOpenProjectHome={handleOpenProjectHome}
+        onSelectChat={handleSelectChat}
+        onRenameChat={handleRenameChat}
+        onDeleteChat={handleDeleteChat}
         onOpenNewProject={() => setNewProjectModalOpen(true)}
         onRequestDeleteProject={(project) => setProjectToDelete(project)}
         onUploadPdfs={handleUploadPdfs}
         onRemovePdf={handleRemovePdf}
         isUploading={isUploading}
         removingFilename={removingFilename}
-        hasMessages={messages.length > 0}
-        onClearChat={handleClearChat}
-        isStreaming={isStreaming}
       />
 
       {/* Main Canvas */}
@@ -453,38 +655,52 @@ export default function App() {
 
             {activeProject && (
               <>
-                <div className="inline-flex min-w-0 items-center gap-2 rounded-full border border-white/[0.08] bg-[#1B1B1B] px-3 py-1 text-xs font-medium text-[#ECECEC]">
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#9B9B9B]" />
-                  <span className="max-w-[140px] truncate sm:max-w-[180px]">
-                    {activeProject.name}
-                  </span>
-                  <span className="text-[#9B9B9B]">·</span>
-                  {selectedPdf ? (
-                    <span className="inline-flex min-w-0 items-center gap-1 text-[#22D3EE]">
-                      <FileText className="h-3 w-3 shrink-0" />
-                      <span
-                        className="max-w-[150px] truncate sm:max-w-[230px]"
-                        title={selectedPdf}
-                      >
-                        {selectedPdf}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPdf(null)}
-                        title="Switch back to All PDFs"
-                        aria-label="Clear single PDF filter"
-                        className="ml-0.5 rounded-full p-0.5 text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                {/* In Active Chat View: show clickable project pill to return to Project Home */}
+                {isInActiveChat && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenProjectHome(activeProject.id)}
+                    title={`Back to ${activeProject.name} home`}
+                    className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1B1B1B] px-3 py-1 text-xs font-medium text-[#ECECEC] transition-colors hover:border-white/[0.18] hover:bg-[#2A2A2A] cursor-pointer"
+                  >
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
+                    <span className="max-w-[140px] truncate sm:max-w-[180px]">
+                      {activeProject.name}
                     </span>
-                  ) : (
-                    <span className="shrink-0 text-[#9B9B9B]">
-                      {formatPdfBadge(activePdfCount)}
-                    </span>
-                  )}
-                </div>
+                  </button>
+                )}
 
+                {/* Active PDF Scope Pill */}
+                {(selectedPdf || isInActiveChat) && (
+                  <div className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1B1B1B] px-3 py-1 text-xs font-medium">
+                    {selectedPdf ? (
+                      <span className="inline-flex min-w-0 items-center gap-1 text-[#22D3EE]">
+                        <FileText className="h-3 w-3 shrink-0" />
+                        <span
+                          className="max-w-[150px] truncate sm:max-w-[230px]"
+                          title={selectedPdf}
+                        >
+                          {selectedPdf}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPdf(null)}
+                          title="Switch back to All PDFs"
+                          aria-label="Clear single PDF filter"
+                          className="ml-0.5 rounded-full p-0.5 text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="shrink-0 text-[#9B9B9B]">
+                        {formatPdfBadge(activePdfCount)}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Rules Button */}
                 <button
                   type="button"
                   onClick={() => setRulesModalOpen(true)}
@@ -503,7 +719,22 @@ export default function App() {
               </>
             )}
           </div>
-          <div />
+
+          {/* Right Top Bar Action: Quick "+ New Chat" when inside an active chat */}
+          <div className="flex items-center gap-1.5">
+            {isInActiveChat && (
+              <button
+                type="button"
+                onClick={() => handleOpenProjectHome(activeProject.id)}
+                title={`New chat in ${activeProject.name}`}
+                aria-label="Start new chat"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-[#ECECEC] cursor-pointer"
+              >
+                <SquarePen className="h-4 w-4" />
+                <span className="hidden sm:inline">New Chat</span>
+              </button>
+            )}
+          </div>
         </header>
 
         {/* Subtle Dismissible Banner */}
@@ -532,50 +763,77 @@ export default function App() {
           </div>
         )}
 
-        {/* Messages or Tailored Empty State */}
-        <div className="flex flex-1 flex-col overflow-y-auto">
-          {isLoadingProjects || isLoadingChat ? (
-            <div className="flex flex-1 items-center justify-center text-[#9B9B9B]">
-              <Loader2 className="h-5 w-5 animate-spin" />
+        {/* Main Content Switch: Loading | No Projects | Project Home | Active Chat Thread */}
+        {isLoadingProjects ? (
+          <div className="flex flex-1 items-center justify-center text-[#9B9B9B]">
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+        ) : !activeProject ? (
+          <EmptyState
+            projectsCount={projects.length}
+            activeProject={null}
+            selectedPdf={null}
+            onOpenNewProject={() => setNewProjectModalOpen(true)}
+            onUploadPdfs={handleUploadPdfs}
+            isUploading={isUploading}
+            onSelectStarterPrompt={handleSendMessage}
+          />
+        ) : !activeChatId ? (
+          /* View A: Project Home / New Chat View */
+          <ProjectHome
+            project={activeProject}
+            chats={activeProjectChats}
+            selectedPdf={selectedPdf}
+            onSelectPdf={(filename) => setSelectedPdf(filename)}
+            onSelectChat={handleSelectChat}
+            onRenameChat={handleRenameChat}
+            onDeleteChat={handleDeleteChat}
+            onSendMessage={handleSendMessage}
+            onUploadPdfs={handleUploadPdfs}
+            onRemovePdf={handleRemovePdf}
+            onOpenPastPaper={() => setPastPaperModalOpen(true)}
+            isUploading={isUploading}
+            removingFilename={removingFilename}
+            isStreaming={isStreaming}
+          />
+        ) : (
+          /* View B: Active Chat Thread View */
+          <>
+            <div className="flex flex-1 flex-col overflow-y-auto">
+              {isLoadingChat ? (
+                <div className="flex flex-1 items-center justify-center text-[#9B9B9B]">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                </div>
+              ) : (
+                <div className="mx-auto w-full max-w-3xl flex-1 px-4 pb-8 pt-2">
+                  {messages.map((msg, idx) => (
+                    <MessageItem
+                      key={`${activeChatId}-${idx}-${msg.role}`}
+                      message={msg}
+                      isStreaming={
+                        isStreaming &&
+                        idx === messages.length - 1 &&
+                        msg.role === 'assistant'
+                      }
+                    />
+                  ))}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
             </div>
-          ) : messages.length === 0 ? (
-            <EmptyState
-              projectsCount={projects.length}
+
+            <ChatComposer
+              variant="bottom"
               activeProject={activeProject}
               selectedPdf={selectedPdf}
-              onOpenNewProject={() => setNewProjectModalOpen(true)}
-              onUploadPdfs={handleUploadPdfs}
+              onSend={handleSendMessage}
+              onAttachPdfs={handleUploadPdfs}
+              onOpenPastPaper={() => setPastPaperModalOpen(true)}
+              isStreaming={isStreaming}
               isUploading={isUploading}
-              onSelectStarterPrompt={handleSendMessage}
             />
-          ) : (
-            <div className="mx-auto w-full max-w-3xl flex-1 px-4 pb-8 pt-2">
-              {messages.map((msg, idx) => (
-                <MessageItem
-                  key={`${activeProjectId}-${idx}-${msg.role}`}
-                  message={msg}
-                  isStreaming={
-                    isStreaming &&
-                    idx === messages.length - 1 &&
-                    msg.role === 'assistant'
-                  }
-                />
-              ))}
-              <div ref={messagesEndRef} />
-            </div>
-          )}
-        </div>
-
-        {/* Floating ChatGPT-Style Bottom Composer */}
-        <ChatComposer
-          activeProject={activeProject}
-          selectedPdf={selectedPdf}
-          onSend={handleSendMessage}
-          onAttachPdfs={handleUploadPdfs}
-          onOpenPastPaper={() => setPastPaperModalOpen(true)}
-          isStreaming={isStreaming}
-          isUploading={isUploading}
-        />
+          </>
+        )}
       </main>
 
       {/* Modals */}

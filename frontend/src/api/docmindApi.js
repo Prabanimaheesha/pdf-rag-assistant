@@ -1,5 +1,5 @@
 /**
- * DocMind FastAPI & SSE Streaming API Client
+ * DocMind FastAPI & SSE Streaming API Client (Multi-Chat Projects)
  */
 
 const API_BASE = '/api';
@@ -104,32 +104,73 @@ export async function removeProjectPdf(projectId, filename) {
   return res.json();
 }
 
-export async function getChatHistory(projectId) {
+// ===== Multi-Chat Thread Endpoints =====
+export async function listChats(projectId) {
   const res = await fetch(
-    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat`
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats`
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, 'Could not load chat history.'));
+    throw new Error(await parseError(res, 'Could not load chats.'));
   }
   return res.json();
 }
 
-export async function clearChatHistory(projectId) {
+export async function createChat(projectId, title = 'New Chat') {
   const res = await fetch(
-    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat`,
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not create a new chat.'));
+  }
+  return res.json();
+}
+
+export async function getChat(projectId, chatId) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not load that chat.'));
+  }
+  return res.json();
+}
+
+export async function renameChat(projectId, chatId, title) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not rename chat.'));
+  }
+  return res.json();
+}
+
+export async function deleteChat(projectId, chatId) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`,
     {
       method: 'DELETE',
     }
   );
   if (!res.ok) {
-    throw new Error(await parseError(res, 'Could not clear chat history.'));
+    throw new Error(await parseError(res, 'Could not delete chat.'));
   }
   return res.json();
 }
 
 async function consumeSseStream(
   res,
-  { onToken, onSources, onDone, onError } = {}
+  { onToken, onSources, onTitle, onDone, onError } = {}
 ) {
   if (!res.body) {
     throw new Error('Streaming is not supported by this browser.');
@@ -157,6 +198,8 @@ async function consumeSseStream(
       onToken?.(evt.content);
     } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
       onSources?.(evt.sources);
+    } else if (evt.type === 'title' && typeof evt.title === 'string') {
+      onTitle?.(evt.title);
     } else if (evt.type === 'done') {
       finished = true;
       onDone?.();
@@ -192,12 +235,13 @@ async function consumeSseStream(
 }
 
 /**
- * Stream live grounded tokens & citations from POST /api/projects/{id}/chat/stream
+ * Stream live grounded tokens, citations, and auto-title inside a specific chat thread.
  */
-export async function streamProjectChat(
+export async function streamChatMessage(
   projectId,
+  chatId,
   question,
-  { selectedPdf = null, onToken, onSources, onDone, onError, signal } = {}
+  { selectedPdf = null, onToken, onSources, onTitle, onDone, onError, signal } = {}
 ) {
   const payload = { question };
   if (selectedPdf) {
@@ -205,7 +249,7 @@ export async function streamProjectChat(
   }
 
   const res = await fetch(
-    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat/stream`,
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/stream`,
     {
       method: 'POST',
       headers: {
@@ -222,24 +266,25 @@ export async function streamProjectChat(
     throw new Error(msg);
   }
 
-  await consumeSseStream(res, { onToken, onSources, onDone, onError });
+  await consumeSseStream(res, { onToken, onSources, onTitle, onDone, onError });
 }
 
 /**
- * Stream grounded past paper solutions from POST /api/projects/{id}/solve-paper/stream
+ * Stream grounded past paper solutions inside a specific chat thread.
  */
-export async function streamSolvePastPaper(
+export async function streamSolvePastPaperInChat(
   projectId,
+  chatId,
   file,
   instructions = '',
-  { onToken, onSources, onDone, onError, signal } = {}
+  { onToken, onSources, onTitle, onDone, onError, signal } = {}
 ) {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('instructions', instructions || '');
 
   const res = await fetch(
-    `${API_BASE}/projects/${encodeURIComponent(projectId)}/solve-paper/stream`,
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/solve-paper/stream`,
     {
       method: 'POST',
       headers: {
@@ -255,5 +300,5 @@ export async function streamSolvePastPaper(
     throw new Error(msg);
   }
 
-  await consumeSseStream(res, { onToken, onSources, onDone, onError });
+  await consumeSseStream(res, { onToken, onSources, onTitle, onDone, onError });
 }

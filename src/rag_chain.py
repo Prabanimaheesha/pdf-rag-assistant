@@ -176,6 +176,65 @@ PAST_PAPER_SOLVER_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
     ]
 )
 
+CHAT_TITLE_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            """Generate a concise 3 to 6 word chat title summarizing the student's message.
+
+Rules:
+1. Match the language of the student's message:
+   - If the message is in English, write the title in English.
+   - If the message is in Sinhala Unicode or Singlish (romanized Sinhala like "mata meke mcq tikak denna"), write the title in natural Sinhala Unicode (සිංහල)—never romanized Singlish. Keep standard English acronyms (like HTML, XML, MCQ, XPath) in English where natural.
+2. Output ONLY the plain title text: no quotes, no markdown, no bullets, no trailing period.
+3. Keep it between 3 and 6 words (max 55 characters).""",
+        ),
+        ("human", "Student message:\n{message}"),
+    ]
+)
+
+
+def _fallback_chat_title(message: str, max_chars: int = 50) -> str:
+    """Build a clean deterministic fallback title when LLM title generation is unavailable."""
+    cleaned = " ".join((message or "").split()).strip("\"'`.,;:!? ")
+    if not cleaned:
+        return "New Chat"
+    words = cleaned.split()[:6]
+    candidate = " ".join(words)
+    if len(candidate) <= max_chars:
+        return candidate
+    return candidate[: max_chars - 1].rstrip() + "…"
+
+
+def generate_chat_title(
+    first_question: str,
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+) -> str:
+    """Generate a concise 3-6 word chat title matching the student's language."""
+    cleaned = (first_question or "").strip()
+    if not cleaned:
+        return "New Chat"
+
+    try:
+        chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+        chain = CHAT_TITLE_PROMPT | chat_model
+        response = chain.invoke({"message": cleaned[:500]})
+        raw_title = _extract_response_text(response.content)
+        first_line = raw_title.splitlines()[0] if raw_title else ""
+        polished = (
+            " ".join(first_line.split())
+            .strip("\"'`*#_•- ")
+            .rstrip(".,;:!?")
+            .strip()
+        )
+        if polished:
+            return polished[:60]
+    except Exception:
+        pass
+
+    return _fallback_chat_title(cleaned)
+
 
 def build_system_prompt(
     custom_rules: str = "",

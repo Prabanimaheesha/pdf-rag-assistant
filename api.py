@@ -21,21 +21,29 @@ from src.rag_chain import (
     PAST_PAPER_PER_QUESTION_K,
     create_chat_model,
     create_embeddings,
+    generate_chat_title,
     load_vectorstore,
     prepare_past_paper_stream,
     prepare_rag_stream,
     vectorstore_exists,
 )
 from src.workspace_manager import (
+    DEFAULT_CHAT_TITLE,
     add_pdfs_to_project,
+    append_chat_messages,
     clear_chat_history,
+    create_chat,
     create_project,
+    delete_chat,
     delete_project,
+    get_chat,
     get_project,
     get_project_faiss_dir,
+    list_chats,
     list_projects,
     load_chat_history,
     remove_pdf_from_project,
+    rename_chat,
     save_chat_history,
     update_project_rules,
 )
@@ -137,6 +145,14 @@ class CreateProjectRequest(BaseModel):
 
 class UpdateRulesRequest(BaseModel):
     custom_rules: str = Field(default="", max_length=2000)
+
+
+class CreateChatRequest(BaseModel):
+    title: str = Field(default=DEFAULT_CHAT_TITLE, max_length=120)
+
+
+class RenameChatRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
 
 
 class ChatStreamRequest(BaseModel):
@@ -322,6 +338,352 @@ async def api_remove_pdf(project_id: str, filename: str) -> dict[str, Any]:
 
     evict_project_cache(project_id)
     return updated_project
+
+
+# ===== Multi-Chat Thread REST Endpoints =====
+@app.get("/api/projects/{project_id}/chats")
+def api_list_chats(project_id: str) -> list[dict[str, Any]]:
+    """List all chat threads inside ``project_id`` ordered by ``updated_at`` desc."""
+    try:
+        return list_chats(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post("/api/projects/{project_id}/chats", status_code=status.HTTP_201_CREATED)
+def api_create_chat(
+    project_id: str,
+    payload: CreateChatRequest | None = None,
+) -> dict[str, Any]:
+    """Create a new empty chat thread inside ``project_id``."""
+    title = payload.title if payload is not None else DEFAULT_CHAT_TITLE
+    try:
+        return create_chat(project_id, title=title)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/api/projects/{project_id}/chats/{chat_id}")
+def api_get_chat(project_id: str, chat_id: str) -> dict[str, Any]:
+    """Return metadata and messages for a specific chat thread."""
+    try:
+        return get_chat(project_id, chat_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@app.patch("/api/projects/{project_id}/chats/{chat_id}")
+def api_rename_chat(
+    project_id: str,
+    chat_id: str,
+    payload: RenameChatRequest,
+) -> dict[str, Any]:
+    """Rename a specific chat thread."""
+    try:
+        return rename_chat(project_id, chat_id, payload.title)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@app.delete("/api/projects/{project_id}/chats/{chat_id}")
+def api_delete_chat(project_id: str, chat_id: str) -> dict[str, str]:
+    """Delete a specific chat thread from ``project_id``."""
+    try:
+        delete_chat(project_id, chat_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return {"status": "deleted", "id": chat_id}
+
+
+# ===== Chat-Scoped Live SSE Streaming Endpoints =====
+@app.post("/api/projects/{project_id}/chats/{chat_id}/stream")
+def api_chat_thread_stream(
+    project_id: str,
+    chat_id: str,
+    payload: ChatStreamRequest,
+) -> StreamingResponse:
+    """Stream grounded Gemini replies strictly inside ``chat_id`` with auto-titling."""
+    cleaned_question = payload.question.strip()
+    if not cleaned_question:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Question must not be empty.",
+        )
+
+    try:
+        project = get_project(project_id)
+        chat = get_chat(project_id, chat_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if not project.get("pdfs"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upload at least one PDF to this project before asking questions.",
+        )
+
+    cleaned_selected_pdf: str | None = None
+    if payload.selected_pdf and payload.selected_pdf.strip():
+        candidate_pdf = Path(payload.selected_pdf.strip()).name
+        project_pdf_names = {
+            str(entry.get("filename", "")) for entry in project.get("pdfs", [])
+        }
+        if candidate_pdf not in project_pdf_names:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Selected PDF '{candidate_pdf}' is not in this project.",
+            )
+        cleaned_selected_pdf = candidate_pdf
+
+    index_version = int(project.get("index_version", 0))
+    custom_rules = str(project.get("custom_rules", ""))
+    faiss_dir = get_project_faiss_dir(project_id)
+    prior_messages = list(chat.get("messages", []))
+    is_first_user_msg = not any(
+        str(m.get("role", "")).lower() == "user" for m in prior_messages
+    )
+    should_auto_title = (
+        is_first_user_msg and str(chat.get("title", "")).strip() == DEFAULT_CHAT_TITLE
+    )
+
+    def event_generator() -> Iterator[str]:
+        answer_parts: list[str] = []
+        try:
+            store = get_cached_vectorstore(project_id, index_version)
+            if store is None:
+                yield _sse_event(
+                    {
+                        "type": "error",
+                        "message": "No indexed PDFs were found for this project.",
+                    }
+                )
+                return
+
+            recent_history = prior_messages[-MAX_HISTORY_MESSAGES:]
+            chat_client = get_chat_client()
+
+            token_stream, sources = prepare_rag_stream(
+                question=cleaned_question,
+                vectorstore_dir=str(faiss_dir),
+                top_k=TOP_K,
+                vectorstore=store,
+                llm=chat_client,
+                embeddings=get_embeddings_client(),
+                chat_history=recent_history,
+                custom_rules=custom_rules,
+                selected_pdf=cleaned_selected_pdf,
+            )
+
+            for chunk in token_stream:
+                answer_parts.append(chunk)
+                yield _sse_event({"type": "token", "content": chunk})
+
+            yield _sse_event({"type": "sources", "sources": sources})
+
+            final_answer = "".join(answer_parts).strip()
+            append_chat_messages(
+                project_id,
+                chat_id,
+                user_msg={"role": "user", "content": cleaned_question},
+                assistant_msg={
+                    "role": "assistant",
+                    "content": final_answer,
+                    "sources": sources,
+                },
+            )
+
+            if should_auto_title:
+                new_title = generate_chat_title(cleaned_question, llm=chat_client)
+                rename_chat(project_id, chat_id, new_title)
+                yield _sse_event({"type": "title", "title": new_title})
+
+            yield _sse_event({"type": "done"})
+        except Exception as exc:
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "message": _friendly_error_message(exc),
+                }
+            )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/api/projects/{project_id}/chats/{chat_id}/solve-paper/stream")
+async def api_chat_solve_past_paper_stream(
+    project_id: str,
+    chat_id: str,
+    file: UploadFile = File(...),
+    instructions: str = Form(""),
+) -> StreamingResponse:
+    """Solve an uploaded past paper inside ``chat_id`` strictly from project lecture notes."""
+    try:
+        project = get_project(project_id)
+        chat = get_chat(project_id, chat_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if not project.get("pdfs"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Upload at least one lecture note PDF to this project before solving a past paper.",
+        )
+
+    filename = Path(file.filename or "").name
+    if not filename or Path(filename).suffix.lower() != ".pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload a valid PDF (.pdf) past paper.",
+        )
+
+    pdf_bytes = await file.read()
+    cleaned_instructions = (instructions or "").strip()
+    index_version = int(project.get("index_version", 0))
+    custom_rules = str(project.get("custom_rules", ""))
+    faiss_dir = get_project_faiss_dir(project_id)
+
+    prior_messages = list(chat.get("messages", []))
+    is_new_chat = not prior_messages and str(chat.get("title", "")).strip() == DEFAULT_CHAT_TITLE
+
+    user_message_text = (
+        f"📝 Past Paper: {filename}\n{cleaned_instructions}"
+        if cleaned_instructions
+        else f"📝 Past Paper: {filename}"
+    )
+
+    def event_generator() -> Iterator[str]:
+        answer_parts: list[str] = []
+        try:
+            store = get_cached_vectorstore(project_id, index_version)
+            if store is None:
+                yield _sse_event(
+                    {
+                        "type": "error",
+                        "message": "No indexed lecture notes were found for this project.",
+                    }
+                )
+                return
+
+            token_stream, sources, _questions = prepare_past_paper_stream(
+                pdf_bytes=pdf_bytes,
+                filename=filename,
+                instructions=cleaned_instructions,
+                vectorstore_dir=str(faiss_dir),
+                vectorstore=store,
+                per_question_k=PAST_PAPER_PER_QUESTION_K,
+                llm=get_chat_client(),
+                embeddings=get_embeddings_client(),
+                custom_rules=custom_rules,
+            )
+
+            for chunk in token_stream:
+                answer_parts.append(chunk)
+                yield _sse_event({"type": "token", "content": chunk})
+
+            yield _sse_event({"type": "sources", "sources": sources})
+
+            final_answer = "".join(answer_parts).strip()
+            append_chat_messages(
+                project_id,
+                chat_id,
+                user_msg={"role": "user", "content": user_message_text},
+                assistant_msg={
+                    "role": "assistant",
+                    "content": final_answer,
+                    "sources": sources,
+                },
+            )
+
+            if is_new_chat:
+                auto_title = f"Past Paper: {filename}"[:120]
+                rename_chat(project_id, chat_id, auto_title)
+                yield _sse_event({"type": "title", "title": auto_title})
+
+            yield _sse_event({"type": "done"})
+        except ValueError as exc:
+            yield _sse_event({"type": "error", "message": str(exc)})
+        except Exception as exc:
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "message": _friendly_error_message(exc),
+                }
+            )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ===== Project Chat History Endpoints =====

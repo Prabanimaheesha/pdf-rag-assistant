@@ -1,12 +1,16 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
+  ChevronRight,
   FileText,
   Folder,
   Layers,
   Loader2,
   PanelLeftClose,
+  Pencil,
   Plus,
-  RotateCcw,
+  SquarePen,
   Trash2,
   Upload,
   X,
@@ -22,21 +26,27 @@ export default function Sidebar({
   isOpen,
   onCollapse,
   projects,
+  chatsByProject,
+  expandedProjects,
+  onToggleExpandProject,
   activeProject,
+  activeChatId,
   selectedPdf,
   onSelectPdf,
-  onSelectProject,
+  onOpenProjectHome,
+  onSelectChat,
+  onRenameChat,
+  onDeleteChat,
   onOpenNewProject,
   onRequestDeleteProject,
   onUploadPdfs,
   onRemovePdf,
   isUploading,
   removingFilename,
-  hasMessages,
-  onClearChat,
-  isStreaming,
 }) {
   const fileInputRef = useRef(null);
+  const [editingChat, setEditingChat] = useState(null); // { projectId, chatId }
+  const [editingTitle, setEditingTitle] = useState('');
 
   const handleFileChange = (e) => {
     const files = Array.from(e.target.files || []);
@@ -46,14 +56,30 @@ export default function Sidebar({
     }
   };
 
+  const startRename = (projectId, chat) => {
+    setEditingChat({ projectId, chatId: chat.id });
+    setEditingTitle(chat.title || '');
+  };
+
+  const commitRename = async () => {
+    if (!editingChat) return;
+    const { projectId, chatId } = editingChat;
+    const trimmed = editingTitle.trim();
+    setEditingChat(null);
+    if (!trimmed) return;
+    await onRenameChat(projectId, chatId, trimmed);
+  };
+
   return (
     <aside
       className={`flex h-full shrink-0 flex-col border-r border-white/[0.08] bg-[#171717] transition-all duration-200 ease-out overflow-hidden ${
-        isOpen ? 'w-[260px] opacity-100' : 'w-0 opacity-0 border-r-0 pointer-events-none'
+        isOpen
+          ? 'w-[268px] opacity-100'
+          : 'w-0 opacity-0 border-r-0 pointer-events-none'
       }`}
       aria-label="Workspace sidebar"
     >
-      <div className="flex h-full w-[260px] flex-col">
+      <div className="flex h-full w-[268px] flex-col">
         {/* Top Header: DocMind Logo + Collapse Toggle */}
         <div className="flex h-16 shrink-0 items-center justify-between px-3">
           <div className="pl-0.5">
@@ -82,9 +108,9 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Scrollable Projects & Active Project Files */}
+        {/* Scrollable Projects (with nested Chats) & Active Project Files */}
         <div className="flex-1 overflow-y-auto px-2.5 py-1 space-y-5">
-          {/* Projects List */}
+          {/* Projects + Nested Chats */}
           <section>
             <div className="px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#9B9B9B]">
               Projects
@@ -95,42 +121,200 @@ export default function Sidebar({
                 No projects yet. Create one to organize your PDFs.
               </p>
             ) : (
-              <ul className="space-y-0.5">
+              <ul className="space-y-1">
                 {projects.map((project) => {
-                  const isActive = activeProject?.id === project.id;
+                  const isProjectActive = activeProject?.id === project.id;
+                  const isProjectHomeActive = isProjectActive && activeChatId === null;
+                  const isExpanded = Boolean(expandedProjects[project.id]);
+                  const projectChats = chatsByProject[project.id] || [];
+
                   return (
-                    <li key={project.id} className="group relative">
-                      <button
-                        type="button"
-                        onClick={() => onSelectProject(project.id)}
-                        className={`flex w-full items-center gap-2.5 rounded-lg py-2 pl-2.5 pr-8 text-left text-sm transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-[#2F2F2F] text-[#ECECEC] font-medium'
-                            : 'text-[#C8C8C8] hover:bg-[#212121] hover:text-[#ECECEC]'
+                    <li key={project.id}>
+                      {/* Project Row */}
+                      <div
+                        className={`group relative flex items-center rounded-lg transition-colors ${
+                          isProjectHomeActive
+                            ? 'bg-[#2F2F2F] text-[#ECECEC]'
+                            : isProjectActive
+                              ? 'bg-[#212121] text-[#ECECEC]'
+                              : 'text-[#C8C8C8] hover:bg-[#212121] hover:text-[#ECECEC]'
                         }`}
                       >
-                        <Folder
-                          className={`h-4 w-4 shrink-0 ${
-                            isActive ? 'text-[#ECECEC]' : 'text-[#9B9B9B]'
-                          }`}
-                        />
-                        <span className="truncate" title={project.name}>
-                          {project.name}
-                        </span>
-                      </button>
+                        {/* Expand / collapse chevron */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleExpandProject(project.id);
+                          }}
+                          aria-label={isExpanded ? 'Collapse chats' : 'Expand chats'}
+                          className="flex h-8 w-6 shrink-0 items-center justify-center pl-1 text-[#8A8A8A] hover:text-[#ECECEC] cursor-pointer"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          )}
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRequestDeleteProject(project);
-                        }}
-                        title={`Delete ${project.name}`}
-                        aria-label={`Delete ${project.name}`}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[#9B9B9B] opacity-0 transition-all hover:bg-white/10 hover:text-red-400 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                        {/* Click project name -> open Project Home / New Chat */}
+                        <button
+                          type="button"
+                          onClick={() => onOpenProjectHome(project.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-14 text-left text-sm cursor-pointer"
+                        >
+                          <Folder
+                            className={`h-4 w-4 shrink-0 ${
+                              isProjectActive ? 'text-[#22D3EE]' : 'text-[#9B9B9B]'
+                            }`}
+                          />
+                          <span
+                            className={`truncate ${
+                              isProjectActive ? 'font-medium text-[#ECECEC]' : ''
+                            }`}
+                            title={project.name}
+                          >
+                            {project.name}
+                          </span>
+                        </button>
+
+                        {/* Hover / active action icons: New Chat (SquarePen) + Delete */}
+                        <div
+                          className={`absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 transition-opacity ${
+                            isProjectActive
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenProjectHome(project.id);
+                            }}
+                            title={`New chat in ${project.name}`}
+                            aria-label={`New chat in ${project.name}`}
+                            className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+                          >
+                            <SquarePen className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRequestDeleteProject(project);
+                            }}
+                            title={`Delete ${project.name}`}
+                            aria-label={`Delete ${project.name}`}
+                            className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-red-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Nested Chats underneath expanded project */}
+                      {isExpanded && (
+                        <ul className="ml-3.5 mt-0.5 space-y-0.5 border-l border-white/[0.08] pl-2.5">
+                          {projectChats.length === 0 ? (
+                            <li className="px-2 py-1 text-[11px] text-[#7A7A7A]">
+                              No chats yet
+                            </li>
+                          ) : (
+                            projectChats.map((chat) => {
+                              const isChatActive =
+                                isProjectActive && activeChatId === chat.id;
+                              const isEditing =
+                                editingChat?.projectId === project.id &&
+                                editingChat?.chatId === chat.id;
+
+                              return (
+                                <li key={chat.id} className="group/chat relative">
+                                  {isEditing ? (
+                                    <form
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        commitRename();
+                                      }}
+                                      className="flex items-center gap-1 py-0.5"
+                                    >
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        maxLength={120}
+                                        value={editingTitle}
+                                        onChange={(e) => setEditingTitle(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Escape') setEditingChat(null);
+                                        }}
+                                        className="min-w-0 flex-1 rounded-md border border-white/[0.2] bg-[#131314] px-2 py-1 text-xs text-[#ECECEC] focus:outline-none"
+                                      />
+                                      <button
+                                        type="submit"
+                                        aria-label="Save title"
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-emerald-400 hover:bg-white/10 cursor-pointer"
+                                      >
+                                        <Check className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingChat(null)}
+                                        aria-label="Cancel rename"
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#9B9B9B] hover:bg-white/10 cursor-pointer"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </form>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => onSelectChat(project.id, chat.id)}
+                                        className={`flex w-full items-center rounded-lg py-1.5 pl-2 pr-12 text-left text-[13px] transition-colors cursor-pointer ${
+                                          isChatActive
+                                            ? 'bg-[#2F2F2F] font-medium text-[#ECECEC]'
+                                            : 'text-[#B4B4B4] hover:bg-[#212121] hover:text-[#ECECEC]'
+                                        }`}
+                                      >
+                                        <span className="truncate" title={chat.title}>
+                                          {chat.title}
+                                        </span>
+                                      </button>
+
+                                      <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/chat:opacity-100 focus-within:opacity-100">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            startRename(project.id, chat);
+                                          }}
+                                          title="Rename chat"
+                                          aria-label="Rename chat"
+                                          className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onDeleteChat(project.id, chat.id);
+                                          }}
+                                          title="Delete chat"
+                                          aria-label="Delete chat"
+                                          className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-red-400 cursor-pointer"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    </>
+                                  )}
+                                </li>
+                              );
+                            })
+                          )}
+                        </ul>
+                      )}
                     </li>
                   );
                 })}
@@ -138,7 +322,7 @@ export default function Sidebar({
             )}
           </section>
 
-          {/* Active Project Files */}
+          {/* Active Project Files (Always Accessible for Single-PDF Filtering) */}
           {activeProject && (
             <section className="border-t border-white/[0.06] pt-4">
               <div className="flex items-center justify-between px-2.5 pb-2">
@@ -153,7 +337,7 @@ export default function Sidebar({
                 >
                   {isUploading ? (
                     <>
-                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <Loader2 className="h-3 w-3 animate-spin text-[#22D3EE]" />
                       <span>Reading…</span>
                     </>
                   ) : (
@@ -175,7 +359,6 @@ export default function Sidebar({
 
               {activeProject.pdfs && activeProject.pdfs.length > 0 ? (
                 <ul className="space-y-0.5">
-                  {/* Clickable "All PDFs" scope option */}
                   <li>
                     <button
                       type="button"
@@ -200,7 +383,6 @@ export default function Sidebar({
                     </button>
                   </li>
 
-                  {/* Individual clickable PDF rows */}
                   {activeProject.pdfs.map((pdf) => {
                     const isRemoving = removingFilename === pdf.filename;
                     const isSelected = selectedPdf === pdf.filename;
@@ -267,22 +449,11 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Bottom Utility Area */}
-        <div className="shrink-0 border-t border-white/[0.08] px-2.5 py-2.5 space-y-1.5">
-          {activeProject && hasMessages && (
-            <button
-              type="button"
-              disabled={isStreaming}
-              onClick={onClearChat}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-[#9B9B9B] transition-colors hover:bg-[#212121] hover:text-[#ECECEC] disabled:opacity-40 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Clear Chat</span>
-            </button>
-          )}
-          <div className="flex items-center justify-between px-2.5 py-1 text-[11px] text-[#7A7A7A]">
+        {/* Bottom Minimal Branding */}
+        <div className="shrink-0 border-t border-white/[0.08] px-3 py-2.5">
+          <div className="flex items-center justify-between text-[11px] text-[#7A7A7A]">
             <span>DocMind</span>
-            <span>Grounded PDF AI</span>
+            <span>LMS AI Assistant</span>
           </div>
         </div>
       </div>
