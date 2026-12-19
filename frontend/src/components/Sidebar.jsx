@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -7,6 +8,7 @@ import {
   Folder,
   Layers,
   Loader2,
+  MoreHorizontal,
   PanelLeftClose,
   Pencil,
   Plus,
@@ -38,6 +40,7 @@ export default function Sidebar({
   onRenameChat,
   onDeleteChat,
   onOpenNewProject,
+  onRenameProject,
   onRequestDeleteProject,
   onUploadPdfs,
   onRemovePdf,
@@ -45,8 +48,58 @@ export default function Sidebar({
   removingFilename,
 }) {
   const fileInputRef = useRef(null);
+  const projectMenuRef = useRef(null);
+  const projectMenuTriggerRef = useRef(null);
+  const projectRenameInputRef = useRef(null);
   const [editingChat, setEditingChat] = useState(null); // { projectId, chatId }
   const [editingTitle, setEditingTitle] = useState('');
+  const [projectMenu, setProjectMenu] = useState(null); // { project, top, left }
+  const [editingProjectId, setEditingProjectId] = useState(null);
+  const [editingProjectName, setEditingProjectName] = useState('');
+
+  useEffect(() => {
+    if (!isOpen && projectMenu) {
+      setProjectMenu(null);
+    }
+  }, [isOpen, projectMenu]);
+
+  useEffect(() => {
+    if (!projectMenu) return;
+    const handleOutsideClick = (e) => {
+      const clickedInsideMenu = projectMenuRef.current?.contains(e.target);
+      const clickedTrigger = projectMenuTriggerRef.current?.contains(e.target);
+      if (!clickedInsideMenu && !clickedTrigger) {
+        setProjectMenu(null);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setProjectMenu(null);
+      }
+    };
+    const handleViewportChange = () => {
+      setProjectMenu(null);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [projectMenu]);
+
+  useEffect(() => {
+    if (!editingProjectId) return;
+    const input = projectRenameInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [editingProjectId]);
 
   const handleFileChange = (e) => {
     const files = Array.from(e.target.files || []);
@@ -54,6 +107,53 @@ export default function Sidebar({
     if (files.length > 0) {
       onUploadPdfs(files);
     }
+  };
+
+  const toggleProjectMenu = (e, project) => {
+    e.stopPropagation();
+    if (projectMenu?.project?.id === project.id) {
+      setProjectMenu(null);
+      projectMenuTriggerRef.current = null;
+      return;
+    }
+
+    const triggerEl = e.currentTarget;
+    projectMenuTriggerRef.current = triggerEl;
+    const rect = triggerEl.getBoundingClientRect();
+    const menuWidth = 148;
+    const menuHeight = 84;
+    const left = Math.max(
+      8,
+      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top =
+      spaceBelow >= menuHeight + 8
+        ? rect.bottom + 6
+        : Math.max(8, rect.top - menuHeight - 6);
+
+    setProjectMenu({ project, top, left });
+  };
+
+  const startProjectRename = (project) => {
+    setProjectMenu(null);
+    projectMenuTriggerRef.current = null;
+    setEditingProjectId(project.id);
+    setEditingProjectName(project.name || '');
+  };
+
+  const cancelProjectRename = () => {
+    setEditingProjectId(null);
+    setEditingProjectName('');
+  };
+
+  const commitProjectRename = async (project) => {
+    if (!editingProjectId || editingProjectId !== project.id) return;
+    const trimmed = editingProjectName.trim();
+    setEditingProjectId(null);
+    setEditingProjectName('');
+    if (!trimmed || trimmed === project.name) return;
+    await onRenameProject?.(project.id, trimmed);
   };
 
   const startRename = (projectId, chat) => {
@@ -127,6 +227,8 @@ export default function Sidebar({
                   const isProjectHomeActive = isProjectActive && activeChatId === null;
                   const isExpanded = Boolean(expandedProjects[project.id]);
                   const projectChats = chatsByProject[project.id] || [];
+                  const isRenamingProject = editingProjectId === project.id;
+                  const isMenuOpen = projectMenu?.project?.id === project.id;
 
                   return (
                     <li key={project.id}>
@@ -157,60 +259,113 @@ export default function Sidebar({
                           )}
                         </button>
 
-                        {/* Click project name -> open Project Home / New Chat */}
-                        <button
-                          type="button"
-                          onClick={() => onOpenProjectHome(project.id)}
-                          className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-14 text-left text-sm cursor-pointer"
-                        >
-                          <Folder
-                            className={`h-4 w-4 shrink-0 ${
-                              isProjectActive ? 'text-[#22D3EE]' : 'text-[#9B9B9B]'
-                            }`}
-                          />
-                          <span
-                            className={`truncate ${
-                              isProjectActive ? 'font-medium text-[#ECECEC]' : ''
-                            }`}
-                            title={project.name}
+                        {isRenamingProject ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              commitProjectRename(project);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-1 py-1 pr-1.5"
                           >
-                            {project.name}
-                          </span>
-                        </button>
+                            <Folder className="h-4 w-4 shrink-0 text-[#22D3EE]" />
+                            <input
+                              ref={projectRenameInputRef}
+                              type="text"
+                              autoFocus
+                              maxLength={120}
+                              value={editingProjectName}
+                              onChange={(e) => setEditingProjectName(e.target.value)}
+                              onBlur={cancelProjectRename}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  cancelProjectRename();
+                                }
+                              }}
+                              aria-label="Rename project"
+                              className="min-w-0 flex-1 rounded-md border border-[#22D3EE]/50 bg-[#131314] px-2 py-0.5 text-sm text-[#ECECEC] focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              onMouseDown={(e) => e.preventDefault()}
+                              title="Save project name"
+                              aria-label="Save project name"
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-emerald-400 hover:bg-white/10 cursor-pointer"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={cancelProjectRename}
+                              title="Cancel rename"
+                              aria-label="Cancel rename"
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#9B9B9B] hover:bg-white/10 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </form>
+                        ) : (
+                          <>
+                            {/* Click project name -> open Project Home / New Chat */}
+                            <button
+                              type="button"
+                              onClick={() => onOpenProjectHome(project.id)}
+                              className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-14 text-left text-sm cursor-pointer"
+                            >
+                              <Folder
+                                className={`h-4 w-4 shrink-0 ${
+                                  isProjectActive ? 'text-[#22D3EE]' : 'text-[#9B9B9B]'
+                                }`}
+                              />
+                              <span
+                                className={`truncate ${
+                                  isProjectActive ? 'font-medium text-[#ECECEC]' : ''
+                                }`}
+                                title={project.name}
+                              >
+                                {project.name}
+                              </span>
+                            </button>
 
-                        {/* Hover / active action icons: New Chat (SquarePen) + Delete */}
-                        <div
-                          className={`absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 transition-opacity ${
-                            isProjectActive
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenProjectHome(project.id);
-                            }}
-                            title={`New chat in ${project.name}`}
-                            aria-label={`New chat in ${project.name}`}
-                            className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
-                          >
-                            <SquarePen className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onRequestDeleteProject(project);
-                            }}
-                            title={`Delete ${project.name}`}
-                            aria-label={`Delete ${project.name}`}
-                            className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-red-400 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                            {/* Hover / active action icons: New Chat (SquarePen) + ChatGPT-style ⋯ menu */}
+                            <div
+                              className={`absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 transition-opacity ${
+                                isProjectActive || isMenuOpen
+                                  ? 'opacity-100'
+                                  : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenProjectHome(project.id);
+                                }}
+                                title={`New chat in ${project.name}`}
+                                aria-label={`New chat in ${project.name}`}
+                                className="flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+                              >
+                                <SquarePen className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => toggleProjectMenu(e, project)}
+                                title={`More options for ${project.name}`}
+                                aria-label={`More options for ${project.name}`}
+                                aria-expanded={isMenuOpen}
+                                aria-haspopup="menu"
+                                className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                  isMenuOpen
+                                    ? 'bg-white/15 text-[#ECECEC]'
+                                    : 'text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC]'
+                                }`}
+                              >
+                                <MoreHorizontal className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       {/* Nested Chats underneath expanded project */}
@@ -459,6 +614,55 @@ export default function Sidebar({
           </div>
         </div>
       </div>
+
+      {/* Portaled Project Action Menu (never clipped or overlapped by sidebar rows) */}
+      {projectMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={projectMenuRef}
+            role="menu"
+            style={{
+              position: 'fixed',
+              top: `${projectMenu.top}px`,
+              left: `${projectMenu.left}px`,
+              backgroundColor: '#1c1c22',
+              zIndex: 9999,
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="w-[148px] rounded-xl border border-white/[0.14] bg-[#1c1c22] p-1.5 shadow-2xl ring-1 ring-black/60"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                startProjectRename(projectMenu.project);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[#ECECEC] transition-colors hover:bg-white/[0.10] cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5 text-[#9B9B9B]" />
+              <span>Rename</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                const targetProject = projectMenu.project;
+                setProjectMenu(null);
+                projectMenuTriggerRef.current = null;
+                onRequestDeleteProject(targetProject);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-400 transition-colors hover:bg-red-500/15 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete</span>
+            </button>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 }

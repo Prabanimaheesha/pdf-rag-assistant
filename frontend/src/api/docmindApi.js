@@ -4,17 +4,46 @@
 
 const API_BASE = '/api';
 
+export function sanitizeErrorMessage(rawMessage, fallback = 'An unexpected error occurred.') {
+  const text = typeof rawMessage === 'string' ? rawMessage.trim() : '';
+  if (!text) return fallback;
+  const lower = text.toLowerCase();
+  if (
+    lower.includes('resource_exhausted') ||
+    lower.includes('429') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate-limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('generate_content_free_tier_requests') ||
+    lower.includes('exceeded your current quota')
+  ) {
+    return 'Gemini API daily quota reached (429). Please wait for the quota to reset or update your API key in .env.';
+  }
+  if (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key')
+  ) {
+    return 'Gemini API authentication failed. Please check your GOOGLE_API_KEY in .env.';
+  }
+  return text;
+}
+
 async function parseError(response, fallback) {
   try {
     const data = await response.json();
     if (typeof data?.detail === 'string' && data.detail.trim()) {
-      return data.detail;
+      return sanitizeErrorMessage(data.detail, fallback);
     }
     if (typeof data?.message === 'string' && data.message.trim()) {
-      return data.message;
+      return sanitizeErrorMessage(data.message, fallback);
     }
   } catch {
     // Ignore non-JSON error responses
+  }
+  if (response.status === 429) {
+    return 'Gemini API daily quota reached (429). Please wait for the quota to reset or update your API key in .env.';
   }
   return fallback;
 }
@@ -35,6 +64,18 @@ export async function createProject(name) {
   });
   if (!res.ok) {
     throw new Error(await parseError(res, 'Could not create project.'));
+  }
+  return res.json();
+}
+
+export async function renameProject(projectId, name) {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not rename project.'));
   }
   return res.json();
 }
@@ -223,7 +264,12 @@ async function consumeSseStream(
       onDone?.();
     } else if (evt.type === 'error') {
       finished = true;
-      onError?.(evt.message || 'An error occurred while generating the answer.');
+      onError?.(
+        sanitizeErrorMessage(
+          evt.message,
+          'An error occurred while generating the answer.'
+        )
+      );
     }
   };
 

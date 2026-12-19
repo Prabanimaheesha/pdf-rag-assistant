@@ -55,6 +55,7 @@ from src.workspace_manager import (
     load_chat_history,
     remove_pdf_from_project,
     rename_chat,
+    rename_project,
     save_chat_history,
     update_project_rules,
 )
@@ -165,6 +166,10 @@ class CreateProjectRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
 
 
+class RenameProjectRequest(BaseModel):
+    name: str = Field(default="", max_length=120)
+
+
 class UpdateRulesRequest(BaseModel):
     custom_rules: str = Field(default="", max_length=2000)
 
@@ -188,10 +193,48 @@ def _sse_event(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _is_quota_or_rate_limit_error(message: str) -> bool:
+    """Return True if an exception message indicates a Gemini 429 / quota / rate-limit error."""
+    lower = (message or "").lower()
+    return any(
+        marker in lower
+        for marker in (
+            "resource_exhausted",
+            "429",
+            "quota exceeded",
+            "rate limit",
+            "rate-limit",
+            "too many requests",
+            "generate_content_free_tier_requests",
+            "exceeded your current quota",
+        )
+    )
+
+
 def _friendly_error_message(exc: Exception) -> str:
     """Translate backend errors into clean, user-friendly messages."""
     raw = str(exc)
     lower = raw.lower()
+    if _is_quota_or_rate_limit_error(raw):
+        return (
+            "Gemini API daily quota reached (429). "
+            "Please wait for the quota to reset or update your API key in .env."
+        )
+    if (
+        "api_key_invalid" in lower
+        or "api key not valid" in lower
+        or "invalid api key" in lower
+        or "permission_denied" in lower
+    ):
+        return (
+            "Gemini API authentication failed. "
+            "Please check your GOOGLE_API_KEY in .env."
+        )
+    if "503" in lower and ("unavailable" in lower or "overloaded" in lower):
+        return (
+            "Gemini is temporarily busy (503). "
+            "Please try again in a few moments."
+        )
     if "exceeds the" in lower and "limit" in lower:
         return raw
     if "no readable text" in lower or "no extractable text" in lower:
@@ -232,6 +275,28 @@ def api_create_project(payload: CreateProjectRequest) -> dict[str, Any]:
     """Create a new isolated project workspace."""
     try:
         return create_project(payload.name)
+    except ValueError as exc:
+        code = (
+            status.HTTP_409_CONFLICT
+            if "already exists" in str(exc).lower()
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
+@app.patch("/api/projects/{project_id}")
+def api_rename_project(
+    project_id: str,
+    payload: RenameProjectRequest,
+) -> dict[str, Any]:
+    """Rename a project's display name while keeping its ID, PDFs, index, and chats intact."""
+    try:
+        return rename_project(project_id, payload.name)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
     except ValueError as exc:
         code = (
             status.HTTP_409_CONFLICT
@@ -323,8 +388,23 @@ async def api_upload_pdfs(
             detail=_friendly_error_message(exc),
         ) from exc
     except RuntimeError as exc:
+        code = (
+            status.HTTP_429_TOO_MANY_REQUESTS
+            if _is_quota_or_rate_limit_error(str(exc))
+            else status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=code,
+            detail=_friendly_error_message(exc),
+        ) from exc
+    except Exception as exc:
+        code = (
+            status.HTTP_429_TOO_MANY_REQUESTS
+            if _is_quota_or_rate_limit_error(str(exc))
+            else status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+        raise HTTPException(
+            status_code=code,
             detail=_friendly_error_message(exc),
         ) from exc
 
@@ -356,8 +436,23 @@ async def api_remove_pdf(project_id: str, filename: str) -> dict[str, Any]:
             detail=str(exc),
         ) from exc
     except RuntimeError as exc:
+        code = (
+            status.HTTP_429_TOO_MANY_REQUESTS
+            if _is_quota_or_rate_limit_error(str(exc))
+            else status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=code,
+            detail=_friendly_error_message(exc),
+        ) from exc
+    except Exception as exc:
+        code = (
+            status.HTTP_429_TOO_MANY_REQUESTS
+            if _is_quota_or_rate_limit_error(str(exc))
+            else status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+        raise HTTPException(
+            status_code=code,
             detail=_friendly_error_message(exc),
         ) from exc
 

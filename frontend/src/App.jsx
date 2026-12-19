@@ -20,6 +20,7 @@ import {
   listProjects,
   removeProjectPdf,
   renameChat,
+  renameProject,
   streamChatMessage,
   streamSolvePastPaperInChat,
   updateProjectRules,
@@ -268,6 +269,18 @@ export default function App() {
     },
     [abortActiveStream]
   );
+
+  const handleRenameProject = useCallback(async (projectId, newName) => {
+    try {
+      const updated = await renameProject(projectId, newName);
+      setProjects((prev) =>
+        prev.map((p) => (p.id === projectId ? { ...p, ...updated } : p))
+      );
+      setBanner(null);
+    } catch (err) {
+      setBanner({ type: 'error', text: err.message });
+    }
+  }, []);
 
   const handleDeleteProject = useCallback(
     async (projectId) => {
@@ -783,6 +796,7 @@ export default function App() {
         onRenameChat={handleRenameChat}
         onDeleteChat={handleDeleteChat}
         onOpenNewProject={() => setNewProjectModalOpen(true)}
+        onRenameProject={handleRenameProject}
         onRequestDeleteProject={(project) => setProjectToDelete(project)}
         onUploadPdfs={handleUploadPdfs}
         onRemovePdf={handleRemovePdf}

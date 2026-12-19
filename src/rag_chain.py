@@ -32,11 +32,33 @@ NOT_FOUND_RESPONSE: str = (
 )
 
 BROAD_STUDY_TOP_K: int = 12
+MAX_BROAD_STUDY_TOP_K: int = 24
+DEFAULT_MCQ_COUNT: int = 5
+MAX_MCQ_COUNT: int = 30
+DEFAULT_MAX_OUTPUT_TOKENS: int = 8192
 PAST_PAPER_PER_QUESTION_K: int = 4
 MAX_PAST_PAPER_QUESTIONS: int = 25
 MAX_HISTORY_MESSAGES: int = 6
 MAX_PAST_PAPER_SIZE_BYTES: int = 20 * 1024 * 1024  # 20 MB
 MIN_SELECTABLE_TEXT_CHARS: int = 50
+
+_MCQ_COUNT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # "mcq 20k", "MCQ 15ක්", "mcqs 10", "quiz 12", "ප්‍රශ්න 15ක්", "බහුවරණ 20ක්", "prashna 15k"
+    re.compile(
+        r"(?:\b(?:mcqs?|multiple[\s-]?choice(?:\s+questions?)?|quiz(?:zes)?|questions?|prashna)\b|(?:බහුවරණ|ප්‍රශ්න))\s*(?:of\s+)?(\d{1,3})(?:\s*(?:k|ක්|ක්ම)\b|ක්)?",
+        re.IGNORECASE,
+    ),
+    # "20 mcqs", "15 questions", "10 multiple choice", "20k mcq", "15ක් mcq"
+    re.compile(
+        r"\b(\d{1,3})(?:k|ක්)?\s*(?:more\s+|practice\s+|exam\s+|revision\s+|sample\s+)?(?:\b(?:mcqs?|multiple[\s-]?choice(?:\s+questions?)?|quiz\s+questions?|practice\s+questions?|study\s+questions?|questions?|prashna)\b|(?:බහුවරණ|ප්‍රශ්න))",
+        re.IGNORECASE,
+    ),
+)
+
+_MCQ_INTENT_RE = re.compile(
+    r"(?:\b(?:mcqs?|multiple[\s-]?choice|quiz(?:zes)?)\b|(?:බහුවරණ))",
+    re.IGNORECASE,
+)
 
 SUPPORTED_PAST_PAPER_MIME_TYPES: dict[str, str] = {
     ".pdf": "application/pdf",
@@ -127,7 +149,8 @@ Follow these core academic rules on every response:
      - AVOID stiff formal/literary Sinhala (avoid "යනු", "අදහස් වන්නේ කුමක්ද", "ගනු ලබයි", "ලැබී ඇති දත්ත වල ... අඩංගු වන්නේ නැත", "සඳහන් කරනු ලැබේ").
      - Naturally keep English technical/academic terms, acronyms, code, formulas, and `[filename, Page X]` citations in English.
 6. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived strictly from the provided lecture note facts:
-   - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations (following Track A language rules).
+   - **MCQs / Quizzes**: Write clear, distinct questions covering varied concepts across the retrieved excerpts (never repeating the same 1–2 facts), with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations (following Track A language rules).
+   - **MCQ COUNT RULE**: Always generate the **EXACT number of MCQs requested by the student** (up to 30 per turn; if they ask for more than 30, politely note the 30-per-turn cap and generate 30). Only default to **5 MCQs** when the student does NOT specify a count.
    - **Short notes, summaries, revision guides, and study questions**: Organize clearly with headings, bullet points, bold key terms, and inline `[filename, Page X]` citations."""
 
 CONTEXTUALIZE_TURN_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
@@ -145,6 +168,7 @@ Rules for "standalone_query":
 2. If the student's latest message semantically responds to, accepts, agrees with, or follows up on the preceding conversation—in ANY natural phrasing across English, Sinhala Unicode, or Singlish (romanized Sinhala)—rewrite it into a crystal-clear, standalone academic request anchored to the exact topic just discussed.
    - Example: If DocMind just explained Linked Data rules and RDF and offered practice MCQs, and the student agrees in any wording (e.g., "ha denna", "එළ කරමුකෝ", "තව දෙන්න", "go ahead", "ok sure"), output:
      "Generate practice MCQs with answers, explanations, and page citations on Linked Data rules and RDF in the primary language of the source lecture notes"
+   - **CRITICAL COUNT RULE:** If the student specifies an exact number of MCQs/questions in their latest message (e.g., "mata mcq 20k denna", "MCQ 15ක් දෙන්න", "give me 10 more"), ALWAYS preserve that exact number in `standalone_query` (e.g., "Generate 20 practice MCQs..."). Never shrink a user-requested count down to 5! Only keep an offered count (e.g., 5) when the student did not specify a different number.
    - **CRITICAL LANGUAGE RULE FOR EXAM ITEMS:** When rewriting short follow-ups for MCQs, quizzes, or practice questions (like "ha denna" or "තව දෙන්න"), preserve the **source PDF language requirement**—do NOT force them into Sinhala or the student's conversational language UNLESS the student explicitly asked to translate or write them in a specific language (e.g., "ප්‍රශ්න ටික සිංහලෙන්ම හදලා දෙන්න" or "Question 2 එක සිංහලෙන් පැහැදිලි කරන්න").
    - If the student DOES make an explicit language override (e.g., "Question 2 එක සිංහලෙන් පැහැදිලි කරන්න" or "teach me in english"), preserve that explicit language override clearly in `standalone_query`.
 3. If the student's latest message is a brand-new, self-contained question unrelated to the previous turn (e.g., "What is XPath?" after discussing Linked Data), keep the student's original question verbatim—do NOT alter it or pull in unrelated topics from earlier turns.
@@ -169,7 +193,8 @@ RAG_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
             "Recent Conversation History (for topic & offer continuity ONLY — IGNORE earlier turn language when choosing reply language):\n{chat_history}\n\n"
             "Primary Language of Retrieved Source PDFs: {source_language}\n"
             "Retrieved Lecture Note Context:\n{context}\n\n"
-            "Resolved Student Intent (fulfill this directly without repeating earlier explanations):\n{resolved_intent}\n\n"
+            "Resolved Student Intent (fulfill this directly without repeating earlier explanations):\n{resolved_intent}\n"
+            "{mcq_count_instruction}\n"
             "IMPORTANT LANGUAGE POLICY:\n"
             "- EXAM & PRACTICE ITEMS (MCQs, quizzes, practice questions): Write the ENTIRE exam item (question stem, options A–D, correct answer, AND explanation) in the primary language of the uploaded PDFs ({source_language})—even if the student requested or confirmed in Sinhala/Singlish—UNLESS the student explicitly asks to translate or explain in another language (e.g., 'Question 2 එක සිංහලෙන් පැහැදිලි කරන්න' or 'ප්‍රශ්න ටික සිංහලෙන්ම හදලා දෙන්න'). Keep any brief 1-line intro/outro natural without mixing languages inside the MCQ block.\n"
             "- GENERAL CONCEPT TUTORING: Reply strictly in the language of the Student's ORIGINAL Latest Message below (warm spoken Sinhala for Sinhala/Singlish with English technical terms; 100% English for English), ignoring earlier turn language unless explicitly overridden.\n"
@@ -463,6 +488,68 @@ def contextualize_turn(
         }
 
 
+def extract_requested_mcq_count(query: str) -> tuple[int | None, bool]:
+    """Extract an explicit MCQ/question count from English, Sinhala, or Singlish text.
+
+    Returns:
+        ``(effective_count, was_capped)`` where ``effective_count`` is ``None``
+        if the user did not specify a number, or an int in ``[1, MAX_MCQ_COUNT]``.
+    """
+    cleaned = (query or "").strip()
+    if not cleaned:
+        return None, False
+
+    for pattern in _MCQ_COUNT_PATTERNS:
+        match = pattern.search(cleaned)
+        if match:
+            try:
+                raw_count = int(match.group(1))
+            except (TypeError, ValueError):
+                continue
+            if raw_count <= 0:
+                continue
+            if raw_count > MAX_MCQ_COUNT:
+                return MAX_MCQ_COUNT, True
+            return raw_count, False
+
+    return None, False
+
+
+def build_mcq_count_instruction(
+    question: str,
+    resolved_intent: str = "",
+    is_study_aid: bool = False,
+) -> str:
+    """Build a crisp MCQ-count directive for the generation prompt."""
+    # Prefer an explicit count in the user's original message; fall back to resolved intent
+    count, was_capped = extract_requested_mcq_count(question)
+    if count is None and resolved_intent:
+        count, was_capped = extract_requested_mcq_count(resolved_intent)
+
+    if count is not None:
+        if was_capped:
+            return (
+                f"MCQ COUNT REQUIREMENT: The student asked for more than {MAX_MCQ_COUNT} MCQs. "
+                f"Politely mention in 1 short sentence that DocMind generates up to {MAX_MCQ_COUNT} MCQs "
+                f"per turn for quality, and generate EXACTLY {MAX_MCQ_COUNT} distinct MCQs covering diverse "
+                f"concepts and pages from the retrieved notes."
+            )
+        return (
+            f"MCQ COUNT REQUIREMENT: The student explicitly requested EXACTLY {count} MCQs/questions. "
+            f"Generate ALL {count} distinct questions covering diverse concepts and pages from the "
+            f"retrieved notes—do NOT stop early at 5."
+        )
+
+    combined = f"{question} {resolved_intent}"
+    if is_study_aid and _MCQ_INTENT_RE.search(combined):
+        return (
+            f"MCQ COUNT REQUIREMENT: No specific MCQ count was requested, so generate "
+            f"{DEFAULT_MCQ_COUNT} distinct MCQs by default."
+        )
+
+    return ""
+
+
 def is_broad_study_query(query: str) -> bool:
     """Return ``True`` if ``query`` requests broad study aids (MCQs, summaries, revision)."""
     cleaned = (query or "").strip()
@@ -485,12 +572,14 @@ def create_chat_model(
     model_name: str = LLM_MODEL,
     temperature: float = 0.2,
     thinking_level: str | None = LLM_THINKING_LEVEL,
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
 ) -> ChatGoogleGenerativeAI:
-    """Create a configured ``ChatGoogleGenerativeAI`` client."""
+    """Create a configured ``ChatGoogleGenerativeAI`` client with generous output budget."""
     kwargs: dict[str, Any] = {
         "model": model_name,
         "google_api_key": GOOGLE_API_KEY,
         "temperature": temperature,
+        "max_output_tokens": max_output_tokens,
     }
 
     if thinking_level and "thinking_config" in ChatGoogleGenerativeAI.model_fields:
@@ -553,15 +642,58 @@ def _doc_dedup_key(doc: Document) -> tuple[str, Any, str]:
     )
 
 
+def _search_with_diversity(
+    vectorstore: FAISS,
+    query: str,
+    k: int,
+    fetch_k: int,
+    filter_dict: dict[str, Any] | None = None,
+    use_mmr: bool = False,
+) -> list[Document]:
+    """Run MMR search for diverse coverage when requested, with safe similarity fallback."""
+    if use_mmr and hasattr(vectorstore, "max_marginal_relevance_search"):
+        try:
+            mmr_kwargs: dict[str, Any] = {
+                "k": k,
+                "fetch_k": max(fetch_k, k * 2),
+                "lambda_mult": 0.65,
+            }
+            if filter_dict:
+                mmr_kwargs["filter"] = filter_dict
+            return vectorstore.max_marginal_relevance_search(query, **mmr_kwargs)
+        except Exception:
+            pass
+
+    if filter_dict:
+        try:
+            return vectorstore.similarity_search(
+                query,
+                k=k,
+                filter=filter_dict,
+                fetch_k=fetch_k,
+            )
+        except TypeError:
+            return vectorstore.similarity_search(query, k=fetch_k)
+
+    return vectorstore.similarity_search(query, k=k)
+
+
 def _balanced_broad_retrieve(
     query: str,
     vectorstore: FAISS,
     target_k: int,
+    use_mmr: bool = False,
 ) -> list[Document]:
     """Retrieve a broader, balanced set of chunks across all PDFs in ``vectorstore``."""
     all_stored = _get_docstore_documents(vectorstore)
     if not all_stored:
-        return vectorstore.similarity_search(query, k=target_k)
+        return _search_with_diversity(
+            vectorstore,
+            query,
+            k=target_k,
+            fetch_k=max(target_k * 3, 40),
+            use_mmr=use_mmr,
+        )
 
     docs_by_source: dict[str, list[Document]] = {}
     for doc in all_stored:
@@ -570,10 +702,22 @@ def _balanced_broad_retrieve(
 
     if len(docs_by_source) <= 1:
         effective_k = min(target_k, len(all_stored))
-        return vectorstore.similarity_search(query, k=effective_k)
+        return _search_with_diversity(
+            vectorstore,
+            query,
+            k=effective_k,
+            fetch_k=min(len(all_stored), max(effective_k * 3, 40)),
+            use_mmr=use_mmr,
+        )
 
-    pool_k = min(len(all_stored), max(target_k * 3, 30))
-    candidates = vectorstore.similarity_search(query, k=pool_k)
+    pool_k = min(len(all_stored), max(target_k * 3, 40))
+    candidates = _search_with_diversity(
+        vectorstore,
+        query,
+        k=pool_k,
+        fetch_k=min(len(all_stored), max(pool_k * 2, 60)),
+        use_mmr=use_mmr,
+    )
 
     buckets: dict[str, list[Document]] = {src: [] for src in sorted(docs_by_source)}
     for doc in candidates:
@@ -613,22 +757,21 @@ def _filtered_pdf_retrieve(
     vectorstore: FAISS,
     target_pdf: str,
     target_k: int,
+    use_mmr: bool = False,
 ) -> list[Document]:
-    """Retrieve chunks strictly from ``target_pdf`` using a high ``fetch_k``."""
+    """Retrieve chunks strictly from ``target_pdf`` using high ``fetch_k`` and optional MMR."""
     all_stored = _get_docstore_documents(vectorstore)
     total_stored = len(all_stored)
     fetch_k = max(60, target_k * 12, total_stored)
 
-    try:
-        docs = vectorstore.similarity_search(
-            query,
-            k=target_k,
-            filter={"source": target_pdf},
-            fetch_k=fetch_k,
-        )
-    except TypeError:
-        # Fallback for simplified mock vectorstores that don't accept filter/fetch_k
-        docs = vectorstore.similarity_search(query, k=fetch_k)
+    docs = _search_with_diversity(
+        vectorstore,
+        query,
+        k=target_k,
+        fetch_k=fetch_k,
+        filter_dict={"source": target_pdf},
+        use_mmr=use_mmr,
+    )
 
     return [
         doc
@@ -644,22 +787,9 @@ def retrieve_relevant_chunks(
     auto_expand: bool = True,
     selected_pdf: str | None = None,
     is_study_aid: bool | None = None,
+    requested_mcq_count: int | None = None,
 ) -> list[Document]:
-    """Retrieve relevant chunks from FAISS, optionally scoped to a single PDF.
-
-    Args:
-        query: Natural language user question or resolved standalone study request.
-        vectorstore: Loaded ``FAISS`` vector store.
-        top_k: Base number of chunks to retrieve. Defaults to ``TOP_K``.
-        auto_expand: When ``True`` and ``is_study_aid`` is ``True`` (or detected),
-            retrieves a broader balanced set of chunks across indexed PDFs.
-        selected_pdf: Optional filename to strictly scope retrieval via FAISS
-            metadata filtering (``metadata["source"] == selected_pdf``).
-        is_study_aid: Optional semantic study-aid flag from :func:`contextualize_turn`.
-
-    Returns:
-        List of matching ``Document`` chunks.
-    """
+    """Retrieve relevant chunks from FAISS, dynamically expanding breadth for large MCQ sets."""
     cleaned_query = query.strip()
     if not cleaned_query:
         raise ValueError("Question must not be empty.")
@@ -676,7 +806,20 @@ def retrieve_relevant_chunks(
         if is_study_aid is not None
         else (auto_expand and is_broad_study_query(cleaned_query))
     )
-    target_k = max(top_k, BROAD_STUDY_TOP_K) if (auto_expand and expand_for_study) else top_k
+
+    if auto_expand and (expand_for_study or (requested_mcq_count and requested_mcq_count > 0)):
+        if requested_mcq_count and requested_mcq_count > DEFAULT_MCQ_COUNT:
+            scaled_k = min(
+                MAX_BROAD_STUDY_TOP_K,
+                max(BROAD_STUDY_TOP_K, int(requested_mcq_count * 1.1) + 2),
+            )
+            target_k = max(top_k, scaled_k)
+        else:
+            target_k = max(top_k, BROAD_STUDY_TOP_K)
+        use_mmr = bool(requested_mcq_count and requested_mcq_count > DEFAULT_MCQ_COUNT)
+    else:
+        target_k = top_k
+        use_mmr = False
 
     try:
         if target_pdf:
@@ -685,9 +828,15 @@ def retrieve_relevant_chunks(
                 vectorstore,
                 target_pdf=target_pdf,
                 target_k=target_k,
+                use_mmr=use_mmr,
             )
-        if auto_expand and expand_for_study:
-            return _balanced_broad_retrieve(cleaned_query, vectorstore, target_k)
+        if auto_expand and (expand_for_study or (requested_mcq_count and requested_mcq_count > 0)):
+            return _balanced_broad_retrieve(
+                cleaned_query,
+                vectorstore,
+                target_k,
+                use_mmr=use_mmr,
+            )
         return vectorstore.similarity_search(cleaned_query, k=top_k)
     except Exception as exc:
         raise RuntimeError(f"Failed to retrieve relevant chunks: {exc}") from exc
@@ -817,6 +966,7 @@ def generate_answer(
     chat_history: list[dict[str, Any]] | None = None,
     custom_rules: str = "",
     resolved_intent: str | None = None,
+    mcq_count_instruction: str = "",
 ) -> str:
     """Invoke ``ChatGoogleGenerativeAI`` with the friendly tutor prompt & custom rules."""
     cleaned_question = question.strip()
@@ -831,6 +981,11 @@ def generate_answer(
     chain = RAG_PROMPT | chat_model
     intent_text = (resolved_intent or "").strip() or cleaned_question
     source_language = detect_source_language(context_docs)
+    count_directive = (
+        mcq_count_instruction
+        if mcq_count_instruction
+        else build_mcq_count_instruction(cleaned_question, intent_text)
+    )
 
     try:
         response = chain.invoke(
@@ -840,6 +995,7 @@ def generate_answer(
                 "source_language": source_language,
                 "context": context_text,
                 "resolved_intent": intent_text,
+                "mcq_count_instruction": f"\n{count_directive}\n" if count_directive else "",
                 "question": cleaned_question,
             }
         )
@@ -858,6 +1014,7 @@ def stream_answer(
     chat_history: list[dict[str, Any]] | None = None,
     custom_rules: str = "",
     resolved_intent: str | None = None,
+    mcq_count_instruction: str = "",
 ) -> Iterator[str]:
     """Stream grounded answer text chunks live from ``ChatGoogleGenerativeAI``."""
     cleaned_question = question.strip()
@@ -873,6 +1030,11 @@ def stream_answer(
     chain = RAG_PROMPT | chat_model
     intent_text = (resolved_intent or "").strip() or cleaned_question
     source_language = detect_source_language(context_docs)
+    count_directive = (
+        mcq_count_instruction
+        if mcq_count_instruction
+        else build_mcq_count_instruction(cleaned_question, intent_text)
+    )
 
     yielded_any = False
     try:
@@ -883,6 +1045,7 @@ def stream_answer(
                 "source_language": source_language,
                 "context": context_text,
                 "resolved_intent": intent_text,
+                "mcq_count_instruction": f"\n{count_directive}\n" if count_directive else "",
                 "question": cleaned_question,
             }
         ):
@@ -935,12 +1098,23 @@ def prepare_rag_stream(
     standalone_query = contextualized["standalone_query"]
     is_study_aid = contextualized["is_study_aid"]
 
+    req_count, _capped = extract_requested_mcq_count(cleaned_question)
+    if req_count is None:
+        req_count, _capped = extract_requested_mcq_count(standalone_query)
+
+    mcq_instruction = build_mcq_count_instruction(
+        cleaned_question,
+        standalone_query,
+        is_study_aid=is_study_aid,
+    )
+
     retrieved_docs = retrieve_relevant_chunks(
         standalone_query,
         store,
         top_k=top_k,
         selected_pdf=selected_pdf,
         is_study_aid=is_study_aid,
+        requested_mcq_count=req_count,
     )
     sources = format_sources(retrieved_docs)
     token_stream = stream_answer(
@@ -951,6 +1125,7 @@ def prepare_rag_stream(
         chat_history=chat_history,
         custom_rules=custom_rules,
         resolved_intent=standalone_query,
+        mcq_count_instruction=mcq_instruction,
     )
     return token_stream, sources
 
@@ -993,12 +1168,23 @@ def ask_question(
     standalone_query = contextualized["standalone_query"]
     is_study_aid = contextualized["is_study_aid"]
 
+    req_count, _capped = extract_requested_mcq_count(cleaned_question)
+    if req_count is None:
+        req_count, _capped = extract_requested_mcq_count(standalone_query)
+
+    mcq_instruction = build_mcq_count_instruction(
+        cleaned_question,
+        standalone_query,
+        is_study_aid=is_study_aid,
+    )
+
     retrieved_docs = retrieve_relevant_chunks(
         standalone_query,
         store,
         top_k=top_k,
         selected_pdf=selected_pdf,
         is_study_aid=is_study_aid,
+        requested_mcq_count=req_count,
     )
     answer = generate_answer(
         cleaned_question,
@@ -1008,6 +1194,7 @@ def ask_question(
         chat_history=chat_history,
         custom_rules=custom_rules,
         resolved_intent=standalone_query,
+        mcq_count_instruction=mcq_instruction,
     )
     sources = format_sources(retrieved_docs)
 

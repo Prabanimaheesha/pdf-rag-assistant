@@ -391,6 +391,36 @@ def create_project(
     return metadata
 
 
+def rename_project(
+    project_id: str,
+    new_name: str,
+    base_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Rename a project's display name without touching its ID, PDFs, FAISS store, or chats."""
+    cleaned_name = " ".join((new_name or "").strip().split())
+    if not cleaned_name:
+        raise ValueError("Project name must not be empty.")
+    if len(cleaned_name) > 120:
+        raise ValueError("Project name must be 120 characters or fewer.")
+
+    project_dir = get_project_dir(project_id, base_dir=base_dir)
+    if not project_dir.is_dir():
+        raise FileNotFoundError(f"Project '{project_id}' does not exist.")
+
+    existing = list_projects(base_dir=base_dir)
+    for other in existing:
+        if (
+            str(other.get("id", "")) != project_id
+            and str(other.get("name", "")).lower() == cleaned_name.lower()
+        ):
+            raise ValueError(f"A project named '{cleaned_name}' already exists.")
+
+    metadata = _read_metadata(project_dir)
+    metadata["name"] = cleaned_name
+    _save_metadata(project_dir, metadata)
+    return metadata
+
+
 def delete_project(
     project_id: str,
     base_dir: str | Path | None = None,
