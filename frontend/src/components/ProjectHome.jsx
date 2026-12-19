@@ -68,6 +68,7 @@ export default function ProjectHome({
   onRenameChat,
   onDeleteChat,
   onSendMessage,
+  onStopStreaming,
   onUploadPdfs,
   onRemovePdf,
   onOpenPastPaper,
@@ -217,6 +218,7 @@ export default function ProjectHome({
           activeProject={project}
           selectedPdf={selectedPdf}
           onSend={onSendMessage}
+          onStop={onStopStreaming}
           onAttachPdfs={onUploadPdfs}
           onOpenPastPaper={onOpenPastPaper}
           isStreaming={isStreaming}

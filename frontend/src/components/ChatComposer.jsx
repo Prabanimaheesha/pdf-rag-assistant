@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, FileCheck2, Loader2, Plus } from 'lucide-react';
+import { ArrowUp, FileCheck2, Loader2, Plus, Square } from 'lucide-react';
 
 export default function ChatComposer({
   activeProject,
   selectedPdf,
   onSend,
+  onStop,
   onAttachPdfs,
   onOpenPastPaper,
   isStreaming,
@@ -135,21 +136,29 @@ export default function ChatComposer({
         className="max-h-[180px] min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[15px] leading-relaxed text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
       />
 
-      {/* Crisp circular white Send button */}
-      <button
-        type="button"
-        disabled={!canSend}
-        onClick={submit}
-        title="Send message"
-        aria-label="Send message"
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ECECEC] text-[#171717] transition-all hover:bg-white disabled:bg-white/15 disabled:text-[#7A7A7A] disabled:cursor-not-allowed cursor-pointer"
-      >
-        {isStreaming ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
-        ) : (
+      {/* Crisp circular Send (↑) button — transforms into Stop (■) while streaming */}
+      {isStreaming ? (
+        <button
+          type="button"
+          onClick={onStop}
+          title="Stop generating"
+          aria-label="Stop generating"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ECECEC] text-[#171717] transition-all hover:bg-white cursor-pointer"
+        >
+          <Square className="h-3.5 w-3.5 fill-current" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={!canSend}
+          onClick={submit}
+          title="Send message"
+          aria-label="Send message"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ECECEC] text-[#171717] transition-all hover:bg-white disabled:bg-white/15 disabled:text-[#7A7A7A] disabled:cursor-not-allowed cursor-pointer"
+        >
           <ArrowUp className="h-4 w-4 stroke-[2.5]" />
-        )}
-      </button>
+        </button>
+      )}
     </div>
   );
 

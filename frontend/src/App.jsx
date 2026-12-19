@@ -82,6 +82,11 @@ export default function App() {
     [chatsByProject, activeProjectId]
   );
 
+  const activeChatTitle = useMemo(() => {
+    if (!activeChatId) return '';
+    return activeProjectChats.find((c) => c.id === activeChatId)?.title || '';
+  }, [activeProjectChats, activeChatId]);
+
   // Smooth auto-scroll inside active chat view
   useEffect(() => {
     if (activeChatId) {
@@ -185,6 +190,13 @@ export default function App() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
       setIsStreaming(false);
+    }
+  }, []);
+
+  // Explicit Stop Generating button handler: aborts cleanly without error banners
+  const handleStopStreaming = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
     }
   }, []);
 
@@ -521,7 +533,34 @@ export default function App() {
           },
         });
       } catch (err) {
-        if (err.name !== 'AbortError') {
+        if (err.name === 'AbortError') {
+          if (receivedAnyToken) {
+            // Keep cleanly streamed partial answer with subtle "(Stopped)" label
+            setMessages((prev) => {
+              if (prev.length === 0) return prev;
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last?.role === 'assistant') {
+                next[next.length - 1] = {
+                  ...last,
+                  statusText: undefined,
+                  stopped: true,
+                };
+              }
+              return next;
+            });
+          } else if (createdNew) {
+            await cleanupOrphanChat(activeProjectId, targetChatId);
+          } else {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && !last.content) {
+                return prev.slice(0, -1);
+              }
+              return prev;
+            });
+          }
+        } else {
           setBanner({
             type: 'error',
             text: err.message || 'Could not generate a response right now.',
@@ -662,7 +701,33 @@ export default function App() {
           }
         );
       } catch (err) {
-        if (err.name !== 'AbortError') {
+        if (err.name === 'AbortError') {
+          if (receivedAnyToken) {
+            setMessages((prev) => {
+              if (prev.length === 0) return prev;
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last?.role === 'assistant') {
+                next[next.length - 1] = {
+                  ...last,
+                  statusText: undefined,
+                  stopped: true,
+                };
+              }
+              return next;
+            });
+          } else if (createdNew) {
+            await cleanupOrphanChat(activeProjectId, targetChatId);
+          } else {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && !last.content) {
+                return prev.slice(0, -2);
+              }
+              return prev;
+            });
+          }
+        } else {
           setBanner({
             type: 'error',
             text: err.message || 'Could not solve the past paper right now.',
@@ -888,6 +953,7 @@ export default function App() {
             onRenameChat={handleRenameChat}
             onDeleteChat={handleDeleteChat}
             onSendMessage={handleSendMessage}
+            onStopStreaming={handleStopStreaming}
             onUploadPdfs={handleUploadPdfs}
             onRemovePdf={handleRemovePdf}
             onOpenPastPaper={() => setPastPaperModalOpen(true)}
@@ -915,6 +981,8 @@ export default function App() {
                         msg.role === 'assistant'
                       }
                       onOpenCitation={handleOpenCitation}
+                      chatTitle={activeChatTitle}
+                      projectName={activeProject?.name || ''}
                     />
                   ))}
                   <div ref={messagesEndRef} />
@@ -927,6 +995,7 @@ export default function App() {
               activeProject={activeProject}
               selectedPdf={selectedPdf}
               onSend={handleSendMessage}
+              onStop={handleStopStreaming}
               onAttachPdfs={handleUploadPdfs}
               onOpenPastPaper={() => setPastPaperModalOpen(true)}
               isStreaming={isStreaming}

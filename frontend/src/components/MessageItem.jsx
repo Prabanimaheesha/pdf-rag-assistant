@@ -1,13 +1,25 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { BookOpen, Check, ChevronDown, Copy, FileText } from 'lucide-react';
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
+  FileDown,
+  FileText,
+  Printer,
+} from 'lucide-react';
 import {
   parseCiteHref,
   parseSingleCitation,
   transformInlineCitations,
 } from '../utils/citations';
+import { downloadMarkdown, exportMessageAsPdf } from '../utils/exportGuide';
+import { parseMcqSet } from '../utils/mcqParser';
 import { DocMindAvatar } from './DocMindLogo';
+import InteractiveMcqQuiz from './InteractiveMcqQuiz';
 
 function trimExcerpt(text, maxChars = 190) {
   const clean = (text || '').replace(/\s+/g, ' ').trim();
@@ -59,34 +71,126 @@ export default function MessageItem({
   message,
   isStreaming = false,
   onOpenCitation,
+  chatTitle = '',
+  projectName = '',
 }) {
   const [copied, setCopied] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  const exportMenuRef = useRef(null);
+  const proseExportRef = useRef(null);
 
   const isUser = message.role === 'user';
   const sources = Array.isArray(message.sources) ? message.sources : [];
 
-  const processedContent = useMemo(
-    () => (isUser ? message.content : transformInlineCitations(message.content)),
-    [isUser, message.content]
+  // Close export dropdown on outside click or Escape
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  // Only upgrade to Interactive MCQ cards once streaming completes (zero flicker!)
+  const parsedMcqData = useMemo(() => {
+    if (isUser || isStreaming || !message.content) return null;
+    return parseMcqSet(message.content);
+  }, [isUser, isStreaming, message.content]);
+
+  const findMatchingSnippet = useCallback(
+    (filename, page) => {
+      const exact = sources.find(
+        (s) => s.source === filename && Number(s.page) === Number(page)
+      );
+      if (exact?.snippet) return exact.snippet;
+      const sameFile = sources.find((s) => s.source === filename);
+      return sameFile?.snippet || '';
+    },
+    [sources]
   );
 
-  const findMatchingSnippet = (filename, page) => {
-    const exact = sources.find(
-      (s) => s.source === filename && Number(s.page) === Number(page)
-    );
-    if (exact?.snippet) return exact.snippet;
-    const sameFile = sources.find((s) => s.source === filename);
-    return sameFile?.snippet || '';
-  };
+  const handleOpenPage = useCallback(
+    (filename, page) => {
+      onOpenCitation?.({
+        filename,
+        page,
+        snippet: findMatchingSnippet(filename, page),
+      });
+    },
+    [onOpenCitation, findMatchingSnippet]
+  );
 
-  const handleOpenPage = (filename, page) => {
-    onOpenCitation?.({
-      filename,
-      page,
-      snippet: findMatchingSnippet(filename, page),
-    });
-  };
+  const markdownComponents = useMemo(
+    () => ({
+      a: ({ href, children, ...props }) => {
+        const parsed = parseCiteHref(href);
+        if (parsed) {
+          return (
+            <CitationBadge
+              filename={parsed.filename}
+              pages={parsed.pages}
+              onOpenPage={handleOpenPage}
+            />
+          );
+        }
+        return (
+          <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+            {children}
+          </a>
+        );
+      },
+      code: ({ className, children, ...props }) => {
+        const isInlineCode = !className;
+        const rawText = Array.isArray(children)
+          ? children.map((c) => (typeof c === 'string' ? c : '')).join('')
+          : typeof children === 'string'
+            ? children
+            : '';
+        if (isInlineCode && rawText && !rawText.includes('\n')) {
+          const citation = parseSingleCitation(rawText);
+          if (citation) {
+            return (
+              <CitationBadge
+                filename={citation.filename}
+                pages={citation.pages}
+                onOpenPage={handleOpenPage}
+              />
+            );
+          }
+        }
+        return (
+          <code className={className} {...props}>
+            {children}
+          </code>
+        );
+      },
+    }),
+    [handleOpenPage]
+  );
+
+  const renderMarkdownBlock = useCallback(
+    (rawText) => (
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={markdownComponents}
+      >
+        {transformInlineCitations(rawText)}
+      </ReactMarkdown>
+    ),
+    [markdownComponents]
+  );
 
   const handleCopy = async () => {
     if (!message.content) return;
@@ -97,6 +201,24 @@ export default function MessageItem({
     } catch {
       // Clipboard unavailable
     }
+  };
+
+  const handleExportPdf = () => {
+    setExportMenuOpen(false);
+    exportMessageAsPdf({
+      contentElement: proseExportRef.current,
+      chatTitle: chatTitle || 'Study Guide',
+      projectName,
+      sources,
+    });
+  };
+
+  const handleDownloadMarkdown = () => {
+    setExportMenuOpen(false);
+    downloadMarkdown(message.content, {
+      chatTitle: chatTitle || 'study-guide',
+      projectName,
+    });
   };
 
   if (isUser) {
@@ -114,71 +236,43 @@ export default function MessageItem({
       <DocMindAvatar className="mt-0.5" />
 
       <div className="min-w-0 flex-1">
-        {/* Assistant answer or streaming indicator */}
+        {/* Assistant answer: Interactive MCQ Mode (completed MCQ sets) OR Standard Markdown */}
         {message.content ? (
-          <div className="docmind-prose">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                a: ({ href, children, ...props }) => {
-                  const parsed = parseCiteHref(href);
-                  if (parsed) {
-                    return (
-                      <CitationBadge
-                        filename={parsed.filename}
-                        pages={parsed.pages}
-                        onOpenPage={handleOpenPage}
-                      />
-                    );
-                  }
-                  return (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      {...props}
-                    >
-                      {children}
-                    </a>
-                  );
-                },
-                code: ({ className, children, ...props }) => {
-                  // Defense-in-depth: intercept inline <code> whose full text is a citation
-                  const isInlineCode = !className;
-                  const rawText = Array.isArray(children)
-                    ? children.map((c) => (typeof c === 'string' ? c : '')).join('')
-                    : typeof children === 'string'
-                      ? children
-                      : '';
-                  if (isInlineCode && rawText && !rawText.includes('\n')) {
-                    const citation = parseSingleCitation(rawText);
-                    if (citation) {
-                      return (
-                        <CitationBadge
-                          filename={citation.filename}
-                          pages={citation.pages}
-                          onOpenPage={handleOpenPage}
-                        />
-                      );
-                    }
-                  }
-                  return (
-                    <code className={className} {...props}>
-                      {children}
-                    </code>
-                  );
-                },
-              }}
-            >
-              {processedContent}
-            </ReactMarkdown>
-            {isStreaming && (
-              <span
-                className="ml-1 inline-block h-4 w-1.5 translate-y-0.5 rounded-full bg-[#ECECEC]/80 animate-pulse"
-                aria-hidden="true"
+          parsedMcqData ? (
+            <div>
+              {parsedMcqData.intro && (
+                <div className="docmind-prose mb-2">
+                  {renderMarkdownBlock(parsedMcqData.intro)}
+                </div>
+              )}
+
+              <InteractiveMcqQuiz
+                mcqs={parsedMcqData.mcqs}
+                renderMarkdown={renderMarkdownBlock}
               />
-            )}
-          </div>
+
+              {parsedMcqData.outro && (
+                <div className="docmind-prose mt-3">
+                  {renderMarkdownBlock(parsedMcqData.outro)}
+                </div>
+              )}
+
+              {/* Hidden full-Markdown print mirror so PDF export always includes all answers & explanations */}
+              <div ref={proseExportRef} className="hidden" aria-hidden="true">
+                {renderMarkdownBlock(message.content)}
+              </div>
+            </div>
+          ) : (
+            <div ref={proseExportRef} className="docmind-prose">
+              {renderMarkdownBlock(message.content)}
+              {isStreaming && (
+                <span
+                  className="ml-1 inline-block h-4 w-1.5 translate-y-0.5 rounded-full bg-[#ECECEC]/80 animate-pulse"
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          )
         ) : isStreaming ? (
           <div className="flex items-center gap-2.5 py-2" aria-label="Generating answer">
             <div className="flex items-center gap-1.5">
@@ -194,28 +288,83 @@ export default function MessageItem({
           </div>
         ) : null}
 
-        {/* Action bar: Copy + Collapsible Sources */}
+        {/* Subtle muted indicator when user manually stopped streaming */}
+        {!isStreaming && message.stopped && (
+          <p className="mt-1.5 text-xs italic text-[#8E8E8E]">
+            (Stopped)
+          </p>
+        )}
+
+        {/* Action bar: Copy + Export (PDF / Markdown) + Collapsible Sources */}
         {!isStreaming && (message.content || sources.length > 0) && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {message.content && (
-              <button
-                type="button"
-                onClick={handleCopy}
-                title="Copy response"
-                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#9B9B9B] transition-colors hover:bg-[#2F2F2F] hover:text-[#ECECEC] cursor-pointer"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    <span className="text-emerald-400">Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>Copy</span>
-                  </>
-                )}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  title="Copy response"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#9B9B9B] transition-colors hover:bg-[#2F2F2F] hover:text-[#ECECEC] cursor-pointer"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <span className="text-emerald-400">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+
+                {/* Export Dropdown (PDF / Markdown) */}
+                <div ref={exportMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setExportMenuOpen((prev) => !prev)}
+                    title="Export study guide"
+                    aria-haspopup="menu"
+                    aria-expanded={exportMenuOpen}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#9B9B9B] transition-colors hover:bg-[#2F2F2F] hover:text-[#ECECEC] cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export</span>
+                    <ChevronDown
+                      className={`h-3 w-3 transition-transform duration-150 ${
+                        exportMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {exportMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute left-0 z-30 mt-1.5 w-48 overflow-hidden rounded-xl border border-white/[0.1] bg-[#252525] py-1 shadow-2xl"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleExportPdf}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-[#ECECEC] transition-colors hover:bg-[#323232] cursor-pointer"
+                      >
+                        <Printer className="h-3.5 w-3.5 text-[#22D3EE]" />
+                        <span>Export as PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleDownloadMarkdown}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-[#ECECEC] transition-colors hover:bg-[#323232] cursor-pointer"
+                      >
+                        <FileDown className="h-3.5 w-3.5 text-[#9B9B9B]" />
+                        <span>Download Markdown (.md)</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             {sources.length > 0 && (

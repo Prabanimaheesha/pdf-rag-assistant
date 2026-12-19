@@ -604,6 +604,8 @@ def api_chat_thread_stream(
                 yield _sse_event({"type": "title", "title": new_title})
 
             yield _sse_event({"type": "done"})
+        except GeneratorExit:
+            return
         except Exception as exc:
             yield _sse_event(
                 {
@@ -749,6 +751,8 @@ async def api_chat_solve_past_paper_stream(
                 yield _sse_event({"type": "title", "title": auto_title})
 
             yield _sse_event({"type": "done"})
+        except GeneratorExit:
+            return
         except ValueError as exc:
             yield _sse_event({"type": "error", "message": str(exc)})
         except Exception as exc:
@@ -904,6 +908,8 @@ def api_chat_stream(
             save_chat_history(project_id, prior_history)
 
             yield _sse_event({"type": "done"})
+        except GeneratorExit:
+            return
         except Exception as exc:
             yield _sse_event(
                 {
