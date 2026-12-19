@@ -102,6 +102,7 @@ def _read_metadata(project_dir: Path) -> dict[str, Any]:
     data.setdefault("created_at", "")
     data.setdefault("index_version", 0)
     data.setdefault("pdfs", [])
+    data.setdefault("custom_rules", "")
     return data
 
 
@@ -212,6 +213,7 @@ def create_project(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "index_version": 0,
         "pdfs": [],
+        "custom_rules": "",
     }
     _save_metadata(project_dir, metadata)
     _write_json(project_dir / CHAT_HISTORY_FILENAME, [])
@@ -227,6 +229,26 @@ def delete_project(
     if not project_dir.is_dir():
         raise FileNotFoundError(f"Project '{project_id}' does not exist.")
     shutil.rmtree(project_dir)
+
+
+def update_project_rules(
+    project_id: str,
+    custom_rules: str,
+    base_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Update and persist per-project custom tutor rules in ``metadata.json``."""
+    project_dir = get_project_dir(project_id, base_dir=base_dir)
+    if not project_dir.is_dir():
+        raise FileNotFoundError(f"Project '{project_id}' does not exist.")
+
+    metadata = _read_metadata(project_dir)
+    cleaned_rules = (custom_rules or "").strip()
+    if len(cleaned_rules) > 2000:
+        raise ValueError("Custom rules must be 2,000 characters or fewer.")
+
+    metadata["custom_rules"] = cleaned_rules
+    _save_metadata(project_dir, metadata)
+    return metadata
 
 
 def add_pdfs_to_project(

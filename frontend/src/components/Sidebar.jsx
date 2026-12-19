@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import {
   FileText,
   Folder,
+  Layers,
   Loader2,
   PanelLeftClose,
   Plus,
@@ -22,6 +23,8 @@ export default function Sidebar({
   onCollapse,
   projects,
   activeProject,
+  selectedPdf,
+  onSelectPdf,
   onSelectProject,
   onOpenNewProject,
   onRequestDeleteProject,
@@ -172,30 +175,75 @@ export default function Sidebar({
 
               {activeProject.pdfs && activeProject.pdfs.length > 0 ? (
                 <ul className="space-y-0.5">
+                  {/* Clickable "All PDFs" scope option */}
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onSelectPdf(null)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                        selectedPdf === null
+                          ? 'bg-[#2F2F2F] font-medium text-[#ECECEC] ring-1 ring-[#22D3EE]/30'
+                          : 'text-[#C8C8C8] hover:bg-[#212121] hover:text-[#ECECEC]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Layers
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            selectedPdf === null ? 'text-[#22D3EE]' : 'text-[#9B9B9B]'
+                          }`}
+                        />
+                        <span>All PDFs</span>
+                      </span>
+                      <span className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[#9B9B9B]">
+                        {activeProject.pdfs.length}
+                      </span>
+                    </button>
+                  </li>
+
+                  {/* Individual clickable PDF rows */}
                   {activeProject.pdfs.map((pdf) => {
                     const isRemoving = removingFilename === pdf.filename;
+                    const isSelected = selectedPdf === pdf.filename;
                     return (
-                      <li
-                        key={pdf.filename}
-                        className="group relative flex items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-8 text-sm text-[#D4D4D4] transition-colors hover:bg-[#212121]"
-                      >
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#9B9B9B]" />
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className="truncate text-[13px] text-[#ECECEC]"
-                            title={pdf.filename}
-                          >
-                            {pdf.filename}
+                      <li key={pdf.filename} className="group relative">
+                        <button
+                          type="button"
+                          onClick={() => onSelectPdf(pdf.filename)}
+                          className={`flex w-full items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-8 text-left text-sm transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#2F2F2F] text-[#ECECEC] ring-1 ring-[#22D3EE]/35'
+                              : 'text-[#D4D4D4] hover:bg-[#212121]'
+                          }`}
+                        >
+                          <FileText
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isSelected ? 'text-[#22D3EE]' : 'text-[#9B9B9B]'
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className={`truncate text-[13px] ${
+                                isSelected
+                                  ? 'font-medium text-white'
+                                  : 'text-[#ECECEC]'
+                              }`}
+                              title={pdf.filename}
+                            >
+                              {pdf.filename}
+                            </div>
+                            <div className="text-[11px] text-[#9B9B9B]">
+                              {formatPages(pdf.pages)}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[#9B9B9B]">
-                            {formatPages(pdf.pages)}
-                          </div>
-                        </div>
+                        </button>
 
                         <button
                           type="button"
                           disabled={isRemoving || isUploading}
-                          onClick={() => onRemovePdf(pdf.filename)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemovePdf(pdf.filename);
+                          }}
                           title={`Remove ${pdf.filename}`}
                           aria-label={`Remove ${pdf.filename}`}
                           className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-md text-[#9B9B9B] opacity-0 transition-all hover:bg-white/10 hover:text-red-400 group-hover:opacity-100 focus:opacity-100 disabled:opacity-60 cursor-pointer"

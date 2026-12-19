@@ -3,6 +3,7 @@ import { ArrowUp, FileCheck2, Loader2, Plus } from 'lucide-react';
 
 export default function ChatComposer({
   activeProject,
+  selectedPdf,
   onSend,
   onAttachPdfs,
   onOpenPastPaper,
@@ -58,7 +59,9 @@ export default function ChatComposer({
     ? 'Create a project in the sidebar to start chatting…'
     : !hasPdfs
       ? `Attach a PDF to ${activeProject.name} to start chatting…`
-      : `Ask anything about ${activeProject.name}…`;
+      : selectedPdf
+        ? `Ask anything about ${selectedPdf}…`
+        : `Ask anything about ${activeProject.name}…`;
 
   return (
     <div className="shrink-0 bg-[#212121] px-4 pb-3 pt-2">

@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Folder, Loader2, PanelLeftOpen, X } from 'lucide-react';
+import {
+  AlertCircle,
+  FileText,
+  Folder,
+  Loader2,
+  PanelLeftOpen,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import {
   clearChatHistory,
   createProject,
   deleteProject,
   getChatHistory,
+  getDefaultRules,
   listProjects,
   removeProjectPdf,
   streamProjectChat,
   streamSolvePastPaper,
+  updateProjectRules,
   uploadProjectPdfs,
 } from './api/docmindApi';
 import ChatComposer from './components/ChatComposer';
@@ -18,6 +28,7 @@ import {
   ConfirmDeleteModal,
   NewProjectModal,
   PastPaperModal,
+  ProjectRulesModal,
 } from './components/Modals';
 import Sidebar from './components/Sidebar';
 
@@ -30,6 +41,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [projects, setProjects] = useState([]);
   const [activeProjectId, setActiveProjectId] = useState(null);
+  const [selectedPdf, setSelectedPdf] = useState(null);
+  const [defaultRules, setDefaultRules] = useState([]);
   const [messages, setMessages] = useState([]);
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
@@ -40,6 +53,7 @@ export default function App() {
 
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
   const [pastPaperModalOpen, setPastPaperModalOpen] = useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState(null);
 
   const messagesEndRef = useRef(null);
@@ -55,14 +69,18 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, isStreaming]);
 
-  // Initial load of projects
+  // Initial load of projects & read-only default academic rules
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const data = await listProjects();
+        const [data, rules] = await Promise.all([
+          listProjects(),
+          getDefaultRules().catch(() => []),
+        ]);
         if (cancelled) return;
         setProjects(data);
+        setDefaultRules(Array.isArray(rules) ? rules : []);
         if (data.length > 0) {
           setActiveProjectId(data[0].id);
         }
@@ -82,8 +100,9 @@ export default function App() {
     };
   }, []);
 
-  // Load chat history whenever active project changes
+  // Reset PDF scope and load chat history whenever active project changes
   useEffect(() => {
+    setSelectedPdf(null);
     if (!activeProjectId) {
       setMessages([]);
       return;
@@ -185,14 +204,24 @@ export default function App() {
         setProjects((prev) =>
           prev.map((p) => (p.id === activeProjectId ? updated : p))
         );
+        if (selectedPdf === filename) {
+          setSelectedPdf(null);
+        }
       } catch (err) {
         setBanner({ type: 'error', text: err.message });
       } finally {
         setRemovingFilename(null);
       }
     },
-    [activeProjectId]
+    [activeProjectId, selectedPdf]
   );
+
+  const handleSaveProjectRules = useCallback(async (projectId, customRules) => {
+    const updated = await updateProjectRules(projectId, customRules);
+    setProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? updated : p))
+    );
+  }, []);
 
   const handleClearChat = useCallback(async () => {
     if (!activeProjectId) return;
@@ -226,6 +255,7 @@ export default function App() {
 
       try {
         await streamProjectChat(activeProjectId, cleaned, {
+          selectedPdf,
           signal: controller.signal,
           onToken: (token) => {
             setMessages((prev) => {
@@ -287,7 +317,7 @@ export default function App() {
         setIsStreaming(false);
       }
     },
-    [activeProjectId, isStreaming]
+    [activeProjectId, isStreaming, selectedPdf]
   );
 
   const handleSolvePastPaper = useCallback(
@@ -372,10 +402,11 @@ export default function App() {
         setIsStreaming(false);
       }
     },
-    [activeProjectId, isStreaming]
+    [activeProjectId, isStreaming, selectedPdf]
   );
 
   const activePdfCount = activeProject?.pdfs?.length ?? 0;
+  const hasCustomRules = Boolean(activeProject?.custom_rules?.trim());
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#212121] text-[#ECECEC]">
@@ -385,8 +416,11 @@ export default function App() {
         onCollapse={() => setSidebarOpen(false)}
         projects={projects}
         activeProject={activeProject}
+        selectedPdf={selectedPdf}
+        onSelectPdf={(filename) => setSelectedPdf(filename)}
         onSelectProject={(id) => {
           setActiveProjectId(id);
+          setSelectedPdf(null);
           setBanner(null);
         }}
         onOpenNewProject={() => setNewProjectModalOpen(true)}
@@ -404,26 +438,69 @@ export default function App() {
       <main className="flex min-w-0 flex-1 flex-col bg-[#212121]">
         {/* Minimal Top Bar */}
         <header className="flex h-14 shrink-0 items-center justify-between px-4">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
                 title="Open sidebar"
                 aria-label="Open sidebar"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#9B9B9B] transition-colors hover:bg-[#2F2F2F] hover:text-[#ECECEC] cursor-pointer"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9B9B9B] transition-colors hover:bg-[#2F2F2F] hover:text-[#ECECEC] cursor-pointer"
               >
                 <PanelLeftOpen className="h-[18px] w-[18px]" />
               </button>
             )}
 
             {activeProject && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#1B1B1B] px-3 py-1 text-xs font-medium text-[#ECECEC]">
-                <Folder className="h-3.5 w-3.5 text-[#9B9B9B]" />
-                <span className="max-w-[200px] truncate">{activeProject.name}</span>
-                <span className="text-[#9B9B9B]">·</span>
-                <span className="text-[#9B9B9B]">{formatPdfBadge(activePdfCount)}</span>
-              </div>
+              <>
+                <div className="inline-flex min-w-0 items-center gap-2 rounded-full border border-white/[0.08] bg-[#1B1B1B] px-3 py-1 text-xs font-medium text-[#ECECEC]">
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#9B9B9B]" />
+                  <span className="max-w-[140px] truncate sm:max-w-[180px]">
+                    {activeProject.name}
+                  </span>
+                  <span className="text-[#9B9B9B]">·</span>
+                  {selectedPdf ? (
+                    <span className="inline-flex min-w-0 items-center gap-1 text-[#22D3EE]">
+                      <FileText className="h-3 w-3 shrink-0" />
+                      <span
+                        className="max-w-[150px] truncate sm:max-w-[230px]"
+                        title={selectedPdf}
+                      >
+                        {selectedPdf}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPdf(null)}
+                        title="Switch back to All PDFs"
+                        aria-label="Clear single PDF filter"
+                        className="ml-0.5 rounded-full p-0.5 text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-[#9B9B9B]">
+                      {formatPdfBadge(activePdfCount)}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(true)}
+                  title="Project tutor rules"
+                  className="relative inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1B1B1B] px-3 py-1 text-xs font-medium text-[#B8B8B8] transition-colors hover:border-white/[0.18] hover:bg-[#2A2A2A] hover:text-[#ECECEC] cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Rules</span>
+                  {hasCustomRules && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-[#22D3EE]"
+                      title="Custom rules active"
+                    />
+                  )}
+                </button>
+              </>
             )}
           </div>
           <div />
@@ -465,6 +542,7 @@ export default function App() {
             <EmptyState
               projectsCount={projects.length}
               activeProject={activeProject}
+              selectedPdf={selectedPdf}
               onOpenNewProject={() => setNewProjectModalOpen(true)}
               onUploadPdfs={handleUploadPdfs}
               isUploading={isUploading}
@@ -491,6 +569,7 @@ export default function App() {
         {/* Floating ChatGPT-Style Bottom Composer */}
         <ChatComposer
           activeProject={activeProject}
+          selectedPdf={selectedPdf}
           onSend={handleSendMessage}
           onAttachPdfs={handleUploadPdfs}
           onOpenPastPaper={() => setPastPaperModalOpen(true)}
@@ -504,6 +583,14 @@ export default function App() {
         isOpen={newProjectModalOpen}
         onClose={() => setNewProjectModalOpen(false)}
         onCreate={handleCreateProject}
+      />
+
+      <ProjectRulesModal
+        isOpen={rulesModalOpen}
+        project={activeProject}
+        defaultRules={defaultRules}
+        onClose={() => setRulesModalOpen(false)}
+        onSave={handleSaveProjectRules}
       />
 
       <PastPaperModal

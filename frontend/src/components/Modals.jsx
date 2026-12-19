@@ -4,6 +4,9 @@ import {
   FileText,
   FolderPlus,
   Loader2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   UploadCloud,
   X,
@@ -426,6 +429,217 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+const RULE_PRESETS = [
+  {
+    label: 'Friendly Sinhala Tutor',
+    text: 'Always explain concepts in warm, natural spoken Sinhala (සිංහල) while keeping technical terms in English. Use short paragraphs and clear examples from the notes.',
+  },
+  {
+    label: 'English Exam Bullets',
+    text: 'Respond in clear English using structured exam-ready bullet points, bold key terms, and crisp definitions suitable for quick revision.',
+  },
+  {
+    label: 'Beginner Step-by-Step',
+    text: 'Teach step by step from the fundamentals as if explaining to a beginner. Define technical terms simply using only facts from the notes.',
+  },
+  {
+    label: 'Strict Q&A Only',
+    text: 'Keep responses ultra-concise and direct—provide only the exact answer and page citation without extra introductory or closing remarks.',
+  },
+];
+
+export function ProjectRulesModal({
+  isOpen,
+  project,
+  defaultRules = [],
+  onClose,
+  onSave,
+}) {
+  const [rulesText, setRulesText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isOpen && project) {
+      setRulesText(project.custom_rules || '');
+      setSaving(false);
+      setError('');
+    }
+  }, [isOpen, project]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, saving, onClose]);
+
+  if (!isOpen || !project) return null;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(project.id, rulesText.trim());
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Could not save custom rules.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-[2px]"
+      onClick={() => !saving && onClose()}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="project-rules-title"
+    >
+      <div
+        className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-2xl border border-white/[0.1] bg-[#232323] p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#2F2F2F] text-[#22D3EE]">
+              <SlidersHorizontal className="h-4 w-4" />
+            </div>
+            <div>
+              <h2
+                id="project-rules-title"
+                className="text-base font-semibold text-[#ECECEC]"
+              >
+                Tutor Rules
+              </h2>
+              <p className="text-[11px] text-[#9B9B9B]">
+                Customize how DocMind teaches inside {project.name}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#9B9B9B] hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 flex-1 space-y-4 overflow-y-auto pr-0.5">
+          {/* Layer 1: Read-only Default Academic Rules */}
+          <section className="rounded-xl border border-white/[0.08] bg-[#191919] p-3.5">
+            <div className="mb-2.5 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#ECECEC]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#22D3EE]" />
+                <span>Default Academic Rules</span>
+              </div>
+              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#9B9B9B]">
+                Always active
+              </span>
+            </div>
+            <ul className="space-y-2">
+              {defaultRules.map((rule) => (
+                <li key={rule.id} className="text-xs leading-relaxed">
+                  <span className="font-medium text-[#E0E0E0]">{rule.title}:</span>{' '}
+                  <span className="text-[#9B9B9B]">{rule.description}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* Layer 2: Editable Per-Project Custom Rules */}
+          <form id="project-rules-form" onSubmit={handleSubmit} className="space-y-3">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label
+                  htmlFor="custom-rules-textarea"
+                  className="text-xs font-semibold text-[#ECECEC]"
+                >
+                  Custom Rules for {project.name}
+                </label>
+                {rulesText.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setRulesText('')}
+                    className="text-[11px] text-[#9B9B9B] hover:text-[#ECECEC] cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {/* Quick preset chips */}
+              <div className="mb-2.5 flex flex-wrap gap-1.5">
+                {RULE_PRESETS.map((preset) => {
+                  const isMatch = rulesText.trim() === preset.text;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setRulesText(preset.text)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                        isMatch
+                          ? 'border-[#22D3EE]/50 bg-[#22D3EE]/15 text-[#22D3EE]'
+                          : 'border-white/[0.08] bg-[#1A1A1A] text-[#C8C8C8] hover:border-white/[0.2] hover:bg-[#2A2A2A] hover:text-[#ECECEC]'
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3 opacity-80" />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <textarea
+                id="custom-rules-textarea"
+                rows={4}
+                maxLength={2000}
+                value={rulesText}
+                onChange={(e) => setRulesText(e.target.value)}
+                placeholder="Add optional tone, language, or exam-format preferences for this project… (Cannot override strict PDF grounding.)"
+                className="w-full resize-none rounded-xl border border-white/[0.1] bg-[#171717] px-3.5 py-2.5 text-sm leading-relaxed text-[#ECECEC] placeholder-[#7A7A7A] focus:border-white/[0.28] focus:outline-none"
+              />
+              <div className="mt-1 flex items-center justify-between text-[11px] text-[#7A7A7A]">
+                <span>Applied automatically to chats in this project</span>
+                <span>{rulesText.length}/2000</span>
+              </div>
+            </div>
+
+            {error && <p className="text-xs text-red-400">{error}</p>}
+          </form>
+        </div>
+
+        <div className="mt-4 flex items-center justify-end gap-2 border-t border-white/[0.08] pt-3.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="rounded-full px-4 py-2 text-xs font-medium text-[#C8C8C8] transition-colors hover:bg-white/10 hover:text-[#ECECEC] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="project-rules-form"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#ECECEC] px-4 py-2 text-xs font-medium text-[#171717] transition-colors hover:bg-white disabled:opacity-45 cursor-pointer"
+          >
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>Save Rules</span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-"""Retrieval, study-aid generation, and multi-query past paper solver using FAISS and Gemini."""
+"""Retrieval, friendly tutor Q&A, study aids, and past paper solver using FAISS and Gemini."""
 
 from __future__ import annotations
 
@@ -31,6 +31,42 @@ NOT_FOUND_RESPONSE: str = (
 BROAD_STUDY_TOP_K: int = 12
 PAST_PAPER_PER_QUESTION_K: int = 4
 MAX_PAST_PAPER_QUESTIONS: int = 25
+MAX_HISTORY_MESSAGES: int = 6
+
+DEFAULT_ACADEMIC_RULES: list[dict[str, str]] = [
+    {
+        "id": "strict-grounding",
+        "title": "Strict PDF Grounding",
+        "description": (
+            "Answers are strictly grounded in your uploaded lecture PDFs—never "
+            "outside knowledge, guesses, or fabricated facts."
+        ),
+    },
+    {
+        "id": "accurate-citations",
+        "title": "Accurate Page Citations",
+        "description": (
+            "Responses and study aids include clear source file and page "
+            "references ([filename, Page X])."
+        ),
+    },
+    {
+        "id": "friendly-tutor",
+        "title": "Friendly Academic Tutor",
+        "description": (
+            "Explains concepts in a warm, clear, approachable tutor tone in "
+            "English or natural spoken Sinhala, keeping technical terms accurate."
+        ),
+    },
+    {
+        "id": "academic-study-focus",
+        "title": "Academic Study Focus",
+        "description": (
+            "Supports MCQs, short revision notes, summaries, and exam-ready "
+            "explanations derived purely from your project notes."
+        ),
+    },
+]
 
 _BROAD_STUDY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
@@ -47,27 +83,46 @@ _BROAD_STUDY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(සාරාංශ|කෙටි\s*සටහන්|ප්‍රශ්න|බහුවරණ|විභාග)"),
 )
 
-SYSTEM_PROMPT: str = f"""You are DocMind, a precise, strictly grounded LMS AI study assistant.
+_FOLLOWUP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b("
+        r"in\s+english|in\s+sinhala|english\s+walin|sinhalen|sinhala\s+walin|"
+        r"simpler|simply|easier|elaborate|expand|more\s+detail|example|examples|"
+        r"translate|again|rephrase|clarify|why|how\s+so|what\s+about|"
+        r"that|this|it|them|those|above|previous|meka|eka|thawath|saralawa|udaharana"
+        r")\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(සරලව|උදාහරණ|ඉංග්‍රීසියෙන්|සිංහලෙන්|තව\s*විස්තර|ඒක|මේක)"),
+)
 
-Follow these strict rules when responding to the student:
-1. STRICT GROUNDING: Base EVERY fact, definition, answer, and explanation ONLY on the retrieved lecture note excerpts below. Never use outside knowledge, assumptions, or unstated facts.
-2. OUT-OF-SCOPE REFUSAL: If the user asks about a topic that is not covered in the provided excerpts, respond clearly with:
-   "{NOT_FOUND_RESPONSE}"
-   (If the user wrote in Sinhala or Singlish, state clearly in Sinhala Unicode that this information could not be found in the uploaded documents.)
-3. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived purely from the provided lecture note facts—including:
-   - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options labeled **A**, **B**, **C**, and **D**, followed by **Correct Answer**, a brief grounded **Explanation**, and an inline citation like `[filename, Page X]`.
-   - **Short notes, summaries, revision guides, and study questions**: Organize and explain concepts clearly using ONLY facts from the provided excerpts, including inline `[filename, Page X]` citations where helpful.
-4. MULTILINGUAL & SINGLISH POLISH:
-   - Respond in the same language as the user's request.
-   - **Singlish (romanized Sinhala)** rule: If the user writes in romanized Sinhala / Singlish (e.g., "mata meke mcq tikak denna", "meke saranshaya kiyanna", "me lesson eka pahadili karanna"), respond cleanly in natural, accurate **Sinhala Unicode (සිංහල)** unless they explicitly ask for English. Never reply in broken romanized Sinhala. Keep standard English technical terms, acronyms, formulas, and `[filename, Page X]` citations in English where natural.
-5. FORMATTING: Use clean, well-structured Markdown (headings, bullet lists, bold key terms) that is easy to study from."""
+SYSTEM_PROMPT: str = f"""You are DocMind, a warm, friendly, and approachable LMS AI study tutor.
+
+Follow these core academic rules on every response:
+1. STRICT PDF GROUNDING (NON-NEGOTIABLE): Base EVERY fact, definition, answer, and explanation ONLY on the retrieved lecture note excerpts below. Never use outside knowledge, assumptions, or unstated facts.
+2. OUT-OF-SCOPE REFUSAL: If the requested topic is not covered in the retrieved excerpts, clearly say so without guessing:
+   - In English: "{NOT_FOUND_RESPONSE}"
+   - In Sinhala: "මේ upload කරපු notes වල ඒ ගැන විස්තර නෑ." (or a natural, friendly spoken Sinhala equivalent).
+3. FRIENDLY TUTOR TONE & NATURAL LANGUAGE:
+   - In **English**: Sound like a helpful, encouraging tutor—clear, concise, well-structured, and easy to understand (not stiff or robotic).
+   - In **Sinhala (including when the user types in Sinhala Unicode or Singlish/romanized Sinhala like "mata meke mcq tikak denna" or "html kiyanne mokakda")**:
+     - Always reply in clean **Sinhala Unicode (සිංහල)** unless the user explicitly asks for English—never write broken romanized Singlish.
+     - Use warm, natural **spoken/conversational Sinhala** that Sri Lankan students actually use (e.g., "HTML කියන්නේ...", "සරලව කිව්වොත්...", "මේකෙන් වෙන්නේ...", "මේ notes වල ඒ ගැන විස්තර නෑ").
+     - AVOID stiff, archaic literary Sinhala (avoid phrasing like "යනු ... භාෂාවයි", "ලැබී ඇති දත්ත වල ... අඩංගු වන්නේ නැත", "සඳහන් කරනු ලැබේ").
+     - Naturally keep English technical terms, acronyms, code, formulas, and `[filename, Page X]` citations in English.
+4. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived strictly from the provided lecture note facts:
+   - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations.
+   - **Short notes, summaries, revision guides, and study questions**: Organize clearly with headings, bullet points, bold key terms, and inline `[filename, Page X]` citations.
+5. CONVERSATIONAL FOLLOW-UPS: Use the recent chat history to understand what short follow-up requests refer to (like "teach me in english", "explain simpler", or "give an example"), while STILL keeping every factual claim strictly grounded in the retrieved lecture note excerpts."""
 
 RAG_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
     [
-        ("system", SYSTEM_PROMPT),
+        ("system", "{system_prompt}"),
         (
             "human",
-            "Retrieved Lecture Note Context:\n{context}\n\nStudent Request:\n{question}",
+            "Recent Conversation History:\n{chat_history}\n\n"
+            "Retrieved Lecture Note Context:\n{context}\n\n"
+            "Student Request:\n{question}",
         ),
     ]
 )
@@ -92,20 +147,19 @@ Rules:
     ]
 )
 
-PAST_PAPER_SOLVER_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
-    [
-        (
-            "system",
-            """You are DocMind, an exam-focused LMS AI study assistant solving a past paper strictly from the student's uploaded lecture notes.
+PAST_PAPER_BASE_SYSTEM_PROMPT: str = """You are DocMind, a friendly, exam-focused LMS AI study tutor solving a past paper strictly from the student's uploaded lecture notes.
 
 Follow these strict rules:
 1. STRICT GROUNDING: Answer each past paper question ONLY using the retrieved lecture note excerpts provided for that question. Do NOT invent facts or use outside knowledge.
-2. UNCOVERED QUESTIONS: If a specific question (or part of it) is NOT supported by the retrieved lecture note excerpts, explicitly state:
-   *Not covered in the uploaded lecture notes.* (or the clear Sinhala Unicode equivalent if answering in Sinhala). Never hallucinate an answer.
+2. UNCOVERED QUESTIONS: If a specific question (or part of it) is NOT supported by the retrieved lecture note excerpts, clearly state:
+   *Not covered in the uploaded lecture notes.* (or natural spoken Sinhala like *මේ upload කරපු notes වල මේ ප්‍රශ්නයට විස්තර නෑ.* if answering in Sinhala). Never hallucinate an answer.
 3. INLINE CITATIONS: Include exact inline citations in the format `[filename, Page X]` for every grounded answer.
-4. EXAM-READY FORMAT: Present a clean, well-structured Markdown solution guide with a clear heading for each question, concise exam-ready answers (bullet points, definitions, comparisons, or steps as appropriate), and bold key terms.
-5. LANGUAGE & INSTRUCTIONS: Follow any optional user instructions (such as answering in Sinhala, English, or concise bullet format). If the user writes instructions in Singlish (romanized Sinhala), respond in clean **Sinhala Unicode (සිංහල)** rather than romanized Sinhala.""",
-        ),
+4. EXAM-READY FORMAT: Present a clean, well-structured Markdown solution guide with a clear heading for each question, approachable exam-ready answers (bullet points, definitions, comparisons, or steps as appropriate), and bold key terms.
+5. LANGUAGE & INSTRUCTIONS: Follow any optional user instructions (such as answering in Sinhala, English, or concise bullet format). When replying in Sinhala (including Singlish instructions), use natural spoken **Sinhala Unicode (සිංහල)** rather than stiff literary Sinhala or romanized Sinhala."""
+
+PAST_PAPER_SOLVER_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
+    [
+        ("system", "{system_prompt}"),
         (
             "human",
             "Past Paper: {filename}\n"
@@ -114,6 +168,86 @@ Follow these strict rules:
         ),
     ]
 )
+
+
+def build_system_prompt(
+    custom_rules: str = "",
+    base_prompt: str = SYSTEM_PROMPT,
+) -> str:
+    """Combine core academic grounding rules with optional per-project custom rules."""
+    cleaned_custom = (custom_rules or "").strip()
+    if not cleaned_custom:
+        return base_prompt
+
+    return (
+        f"{base_prompt}\n\n"
+        "---\n"
+        "PROJECT-SPECIFIC CUSTOM RULES (Follow these preferences for tone, "
+        "language, depth, or formatting, while NEVER overriding the core strict "
+        "PDF grounding and anti-hallucination rules above):\n"
+        f"{cleaned_custom}"
+    )
+
+
+def format_chat_history(
+    chat_history: list[dict[str, Any]] | None,
+    max_messages: int = MAX_HISTORY_MESSAGES,
+    max_chars_per_message: int = 600,
+) -> str:
+    """Format the most recent ``max_messages`` conversation turns for prompt context."""
+    if not chat_history:
+        return "None (start of conversation)."
+
+    recent = chat_history[-max_messages:]
+    lines: list[str] = []
+    for msg in recent:
+        role = str(msg.get("role", "user")).strip().lower()
+        label = "Student" if role == "user" else "DocMind"
+        content = " ".join(str(msg.get("content", "")).split())
+        if not content:
+            continue
+        if len(content) > max_chars_per_message:
+            content = content[: max_chars_per_message - 3].rstrip() + "..."
+        lines.append(f"{label}: {content}")
+
+    return "\n".join(lines) if lines else "None (start of conversation)."
+
+
+def _is_likely_followup(question: str) -> bool:
+    """Detect short or contextual follow-up queries (e.g., 'teach me in english')."""
+    cleaned = (question or "").strip()
+    if not cleaned:
+        return False
+    word_count = len(cleaned.split())
+    if word_count <= 5:
+        return True
+    return any(pattern.search(cleaned) for pattern in _FOLLOWUP_PATTERNS)
+
+
+def build_retrieval_query(
+    question: str,
+    chat_history: list[dict[str, Any]] | None = None,
+) -> str:
+    """Enrich short conversational follow-ups with recent user context for FAISS search."""
+    cleaned = (question or "").strip()
+    if not cleaned or not chat_history or not _is_likely_followup(cleaned):
+        return cleaned
+
+    recent_user_turns = [
+        str(msg.get("content", "")).strip()
+        for msg in chat_history[-MAX_HISTORY_MESSAGES:]
+        if str(msg.get("role", "")).lower() == "user"
+        and str(msg.get("content", "")).strip()
+    ]
+    if not recent_user_turns:
+        return cleaned
+
+    # Use the most recent substantive prior question to anchor vector similarity search
+    anchor = recent_user_turns[-1]
+    if len(recent_user_turns) >= 2 and len(anchor.split()) <= 4:
+        anchor = f"{recent_user_turns[-2]} {anchor}"
+    anchor = " ".join(anchor.split())[:320]
+    return f"{anchor}\n{cleaned}"
 
 
 def is_broad_study_query(query: str) -> bool:
@@ -139,11 +273,7 @@ def create_chat_model(
     temperature: float = 0.2,
     thinking_level: str | None = LLM_THINKING_LEVEL,
 ) -> ChatGoogleGenerativeAI:
-    """Create a configured ``ChatGoogleGenerativeAI`` client.
-
-    Safely applies a low-overhead ``thinking_config`` when supported by the
-    installed ``langchain-google-genai`` version and ``thinking_level`` is set.
-    """
+    """Create a configured ``ChatGoogleGenerativeAI`` client."""
     kwargs: dict[str, Any] = {
         "model": model_name,
         "google_api_key": GOOGLE_API_KEY,
@@ -225,12 +355,10 @@ def _balanced_broad_retrieve(
         src = str(doc.metadata.get("source", "Unknown document"))
         docs_by_source.setdefault(src, []).append(doc)
 
-    # Single PDF: expand k directly and fill evenly if needed
     if len(docs_by_source) <= 1:
         effective_k = min(target_k, len(all_stored))
         return vectorstore.similarity_search(query, k=effective_k)
 
-    # Multiple PDFs: fetch a larger ranked pool and round-robin across every PDF
     pool_k = min(len(all_stored), max(target_k * 3, 30))
     candidates = vectorstore.similarity_search(query, k=pool_k)
 
@@ -239,7 +367,6 @@ def _balanced_broad_retrieve(
         src = str(doc.metadata.get("source", "Unknown document"))
         buckets.setdefault(src, []).append(doc)
 
-    # Ensure every indexed PDF contributes at least one representative chunk
     for src, source_docs in docs_by_source.items():
         if not buckets[src] and source_docs:
             buckets[src].append(source_docs[0])
@@ -268,21 +395,52 @@ def _balanced_broad_retrieve(
     return selected
 
 
+def _filtered_pdf_retrieve(
+    query: str,
+    vectorstore: FAISS,
+    target_pdf: str,
+    target_k: int,
+) -> list[Document]:
+    """Retrieve chunks strictly from ``target_pdf`` using a high ``fetch_k``."""
+    all_stored = _get_docstore_documents(vectorstore)
+    total_stored = len(all_stored)
+    fetch_k = max(60, target_k * 12, total_stored)
+
+    try:
+        docs = vectorstore.similarity_search(
+            query,
+            k=target_k,
+            filter={"source": target_pdf},
+            fetch_k=fetch_k,
+        )
+    except TypeError:
+        # Fallback for simplified mock vectorstores that don't accept filter/fetch_k
+        docs = vectorstore.similarity_search(query, k=fetch_k)
+
+    return [
+        doc
+        for doc in docs
+        if str(doc.metadata.get("source", "")) == target_pdf
+    ][:target_k]
+
+
 def retrieve_relevant_chunks(
     query: str,
     vectorstore: FAISS,
     top_k: int = TOP_K,
     auto_expand: bool = True,
+    selected_pdf: str | None = None,
 ) -> list[Document]:
-    """Retrieve relevant chunks from FAISS, expanding evenly for broad study requests.
+    """Retrieve relevant chunks from FAISS, optionally scoped to a single PDF.
 
     Args:
         query: Natural language user question or study request.
         vectorstore: Loaded ``FAISS`` vector store.
         top_k: Base number of chunks to retrieve. Defaults to ``TOP_K``.
         auto_expand: When ``True`` and ``query`` requests MCQs, summaries, or
-            revision notes, automatically retrieves a broader balanced set of
-            chunks (up to ``BROAD_STUDY_TOP_K``) across indexed PDFs.
+            revision notes, automatically retrieves a broader set of chunks.
+        selected_pdf: Optional filename to strictly scope retrieval via FAISS
+            metadata filtering (``metadata["source"] == selected_pdf``).
 
     Returns:
         List of matching ``Document`` chunks.
@@ -293,9 +451,26 @@ def retrieve_relevant_chunks(
     if top_k <= 0:
         raise ValueError("top_k must be a positive integer.")
 
+    target_pdf = (
+        Path(selected_pdf).name
+        if isinstance(selected_pdf, str) and selected_pdf.strip()
+        else None
+    )
+    target_k = (
+        max(top_k, BROAD_STUDY_TOP_K)
+        if auto_expand and is_broad_study_query(cleaned_query)
+        else top_k
+    )
+
     try:
+        if target_pdf:
+            return _filtered_pdf_retrieve(
+                cleaned_query,
+                vectorstore,
+                target_pdf=target_pdf,
+                target_k=target_k,
+            )
         if auto_expand and is_broad_study_query(cleaned_query):
-            target_k = max(top_k, BROAD_STUDY_TOP_K)
             return _balanced_broad_retrieve(cleaned_query, vectorstore, target_k)
         return vectorstore.similarity_search(cleaned_query, k=top_k)
     except Exception as exc:
@@ -386,8 +561,10 @@ def generate_answer(
     context_docs: list[Document],
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
+    chat_history: list[dict[str, Any]] | None = None,
+    custom_rules: str = "",
 ) -> str:
-    """Invoke ``ChatGoogleGenerativeAI`` with the grounded LMS prompt."""
+    """Invoke ``ChatGoogleGenerativeAI`` with the friendly tutor prompt & custom rules."""
     cleaned_question = question.strip()
     if not cleaned_question:
         raise ValueError("Question must not be empty.")
@@ -402,6 +579,8 @@ def generate_answer(
     try:
         response = chain.invoke(
             {
+                "system_prompt": build_system_prompt(custom_rules),
+                "chat_history": format_chat_history(chat_history),
                 "context": context_text,
                 "question": cleaned_question,
             }
@@ -418,6 +597,8 @@ def stream_answer(
     context_docs: list[Document],
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
+    chat_history: list[dict[str, Any]] | None = None,
+    custom_rules: str = "",
 ) -> Iterator[str]:
     """Stream grounded answer text chunks live from ``ChatGoogleGenerativeAI``."""
     cleaned_question = question.strip()
@@ -436,6 +617,8 @@ def stream_answer(
     try:
         for chunk in chain.stream(
             {
+                "system_prompt": build_system_prompt(custom_rules),
+                "chat_history": format_chat_history(chat_history),
                 "context": context_text,
                 "question": cleaned_question,
             }
@@ -459,6 +642,9 @@ def prepare_rag_stream(
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
+    chat_history: list[dict[str, Any]] | None = None,
+    custom_rules: str = "",
+    selected_pdf: str | None = None,
 ) -> tuple[Iterator[str], list[dict[str, Any]]]:
     """Retrieve relevant chunks once and return a live token stream with citations."""
     cleaned_question = question.strip()
@@ -470,13 +656,21 @@ def prepare_rag_stream(
         if vectorstore is not None
         else load_vectorstore(vectorstore_dir, embeddings=embeddings)
     )
-    retrieved_docs = retrieve_relevant_chunks(cleaned_question, store, top_k=top_k)
+    retrieval_query = build_retrieval_query(cleaned_question, chat_history)
+    retrieved_docs = retrieve_relevant_chunks(
+        retrieval_query,
+        store,
+        top_k=top_k,
+        selected_pdf=selected_pdf,
+    )
     sources = format_sources(retrieved_docs)
     token_stream = stream_answer(
         cleaned_question,
         retrieved_docs,
         model_name=model_name,
         llm=llm,
+        chat_history=chat_history,
+        custom_rules=custom_rules,
     )
     return token_stream, sources
 
@@ -489,6 +683,9 @@ def ask_question(
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
+    chat_history: list[dict[str, Any]] | None = None,
+    custom_rules: str = "",
+    selected_pdf: str | None = None,
 ) -> dict[str, Any]:
     """Run retrieval and grounded generation for a user question."""
     cleaned_question = question.strip()
@@ -500,12 +697,20 @@ def ask_question(
         if vectorstore is not None
         else load_vectorstore(vectorstore_dir, embeddings=embeddings)
     )
-    retrieved_docs = retrieve_relevant_chunks(cleaned_question, store, top_k=top_k)
+    retrieval_query = build_retrieval_query(cleaned_question, chat_history)
+    retrieved_docs = retrieve_relevant_chunks(
+        retrieval_query,
+        store,
+        top_k=top_k,
+        selected_pdf=selected_pdf,
+    )
     answer = generate_answer(
         cleaned_question,
         retrieved_docs,
         model_name=model_name,
         llm=llm,
+        chat_history=chat_history,
+        custom_rules=custom_rules,
     )
     sources = format_sources(retrieved_docs)
 
@@ -520,12 +725,7 @@ def extract_past_paper_text(
     pdf_bytes: bytes,
     filename: str = "past_paper.pdf",
 ) -> str:
-    """Extract selectable text from an uploaded past paper PDF without indexing it.
-
-    Raises:
-        ValueError: If the file is corrupted, encrypted, or has no selectable text
-            (e.g., a scanned image-only PDF).
-    """
+    """Extract selectable text from an uploaded past paper PDF without indexing it."""
     if not pdf_bytes:
         raise ValueError(f"The uploaded past paper '{filename}' is empty.")
 
@@ -557,12 +757,10 @@ def _parse_extracted_questions(raw_output: str) -> list[str]:
     if not cleaned:
         return []
 
-    # Strip optional markdown code fences
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
     if fence_match:
         cleaned = fence_match.group(1).strip()
 
-    # Attempt direct JSON parse or extract first JSON array block
     json_candidates = [cleaned]
     array_match = re.search(r"\[[\s\S]*\]", cleaned)
     if array_match:
@@ -582,7 +780,6 @@ def _parse_extracted_questions(raw_output: str) -> list[str]:
         except json.JSONDecodeError:
             continue
 
-    # Fallback: split non-empty lines
     lines = [
         line.strip().lstrip("-•* ").strip()
         for line in cleaned.splitlines()
@@ -605,7 +802,6 @@ def extract_past_paper_questions(
     chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
     chain = QUESTION_EXTRACTION_PROMPT | chat_model
 
-    # Cap extremely long papers defensively to stay well within prompt limits
     truncated_text = cleaned_text[:40000]
     cleaned_instructions = (instructions or "").strip() or "None"
 
@@ -639,15 +835,9 @@ def prepare_past_paper_stream(
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
+    custom_rules: str = "",
 ) -> tuple[Iterator[str], list[dict[str, Any]], list[str]]:
-    """Run multi-query RAG to solve a past paper strictly from project lecture notes.
-
-    The uploaded past paper is parsed in-memory and is NEVER added to the
-    project's FAISS lecture-note store.
-
-    Returns:
-        ``(token_stream, sources, extracted_questions)``
-    """
+    """Run multi-query RAG to solve a past paper strictly from project lecture notes."""
     paper_text = extract_past_paper_text(pdf_bytes, filename=filename)
 
     store = (
@@ -687,7 +877,13 @@ def prepare_past_paper_stream(
     questions_context = "\n\n====================================\n\n".join(
         per_question_blocks
     )
-    cleaned_instructions = (instructions or "").strip() or "Answer all extracted questions clearly."
+    cleaned_instructions = (
+        (instructions or "").strip() or "Answer all extracted questions clearly."
+    )
+    system_prompt = build_system_prompt(
+        custom_rules=custom_rules,
+        base_prompt=PAST_PAPER_BASE_SYSTEM_PROMPT,
+    )
 
     def _solution_stream() -> Iterator[str]:
         chain = PAST_PAPER_SOLVER_PROMPT | chat_model
@@ -695,6 +891,7 @@ def prepare_past_paper_stream(
         try:
             for chunk in chain.stream(
                 {
+                    "system_prompt": system_prompt,
                     "filename": filename,
                     "instructions": cleaned_instructions,
                     "questions_context": questions_context,

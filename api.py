@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 
 from src.config import EMBEDDING_MODEL, LLM_MODEL, LLM_THINKING_LEVEL, TOP_K
 from src.rag_chain import (
+    DEFAULT_ACADEMIC_RULES,
+    MAX_HISTORY_MESSAGES,
     PAST_PAPER_PER_QUESTION_K,
     create_chat_model,
     create_embeddings,
@@ -35,6 +37,7 @@ from src.workspace_manager import (
     load_chat_history,
     remove_pdf_from_project,
     save_chat_history,
+    update_project_rules,
 )
 
 app = FastAPI(
@@ -132,8 +135,13 @@ class CreateProjectRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
 
 
+class UpdateRulesRequest(BaseModel):
+    custom_rules: str = Field(default="", max_length=2000)
+
+
 class ChatStreamRequest(BaseModel):
     question: str = Field(..., min_length=1)
+    selected_pdf: str | None = None
 
 
 # ===== Helpers =====
@@ -158,11 +166,17 @@ def _friendly_error_message(exc: Exception) -> str:
     return str(exc) or "An unexpected error occurred."
 
 
-# ===== Health Endpoint =====
+# ===== Health & Default Rules Endpoints =====
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
     """Return service health metadata."""
     return {"status": "ok", "app": "DocMind"}
+
+
+@app.get("/api/rules/default")
+def api_get_default_rules() -> list[dict[str, str]]:
+    """Return the read-only list of core DocMind academic rules."""
+    return DEFAULT_ACADEMIC_RULES
 
 
 # ===== Project Endpoints =====
@@ -204,6 +218,26 @@ def api_delete_project(project_id: str) -> dict[str, str]:
 
     evict_project_cache(project_id)
     return {"status": "deleted", "id": project_id}
+
+
+@app.put("/api/projects/{project_id}/rules")
+def api_update_project_rules(
+    project_id: str,
+    payload: UpdateRulesRequest,
+) -> dict[str, Any]:
+    """Update per-project custom tutor rules and return updated project metadata."""
+    try:
+        return update_project_rules(project_id, payload.custom_rules)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
 
 # ===== Project PDF Endpoints =====
@@ -360,7 +394,21 @@ def api_chat_stream(
             detail="Upload at least one PDF to this project before asking questions.",
         )
 
+    cleaned_selected_pdf: str | None = None
+    if payload.selected_pdf and payload.selected_pdf.strip():
+        candidate_pdf = Path(payload.selected_pdf.strip()).name
+        project_pdf_names = {
+            str(entry.get("filename", "")) for entry in project.get("pdfs", [])
+        }
+        if candidate_pdf not in project_pdf_names:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Selected PDF '{candidate_pdf}' is not in this project.",
+            )
+        cleaned_selected_pdf = candidate_pdf
+
     index_version = int(project.get("index_version", 0))
+    custom_rules = str(project.get("custom_rules", ""))
     faiss_dir = get_project_faiss_dir(project_id)
 
     def event_generator() -> Iterator[str]:
@@ -376,6 +424,9 @@ def api_chat_stream(
                 )
                 return
 
+            prior_history = load_chat_history(project_id)
+            recent_history = prior_history[-MAX_HISTORY_MESSAGES:]
+
             token_stream, sources = prepare_rag_stream(
                 question=cleaned_question,
                 vectorstore_dir=str(faiss_dir),
@@ -383,6 +434,9 @@ def api_chat_stream(
                 vectorstore=store,
                 llm=get_chat_client(),
                 embeddings=get_embeddings_client(),
+                chat_history=recent_history,
+                custom_rules=custom_rules,
+                selected_pdf=cleaned_selected_pdf,
             )
 
             for chunk in token_stream:
@@ -392,16 +446,15 @@ def api_chat_stream(
             yield _sse_event({"type": "sources", "sources": sources})
 
             final_answer = "".join(answer_parts).strip()
-            history = load_chat_history(project_id)
-            history.append({"role": "user", "content": cleaned_question})
-            history.append(
+            prior_history.append({"role": "user", "content": cleaned_question})
+            prior_history.append(
                 {
                     "role": "assistant",
                     "content": final_answer,
                     "sources": sources,
                 }
             )
-            save_chat_history(project_id, history)
+            save_chat_history(project_id, prior_history)
 
             yield _sse_event({"type": "done"})
         except Exception as exc:
@@ -464,6 +517,7 @@ async def api_solve_past_paper_stream(
     pdf_bytes = await file.read()
     cleaned_instructions = (instructions or "").strip()
     index_version = int(project.get("index_version", 0))
+    custom_rules = str(project.get("custom_rules", ""))
     faiss_dir = get_project_faiss_dir(project_id)
 
     user_message_text = (
@@ -494,6 +548,7 @@ async def api_solve_past_paper_stream(
                 per_question_k=PAST_PAPER_PER_QUESTION_K,
                 llm=get_chat_client(),
                 embeddings=get_embeddings_client(),
+                custom_rules=custom_rules,
             )
 
             for chunk in token_stream:

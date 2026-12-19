@@ -36,6 +36,7 @@ const STARTER_CARDS = [
 export default function EmptyState({
   projectsCount,
   activeProject,
+  selectedPdf,
   onOpenNewProject,
   onUploadPdfs,
   isUploading,
@@ -168,10 +169,14 @@ export default function EmptyState({
           <DocMindHeroLogo className="mb-2" />
           <h1 className="text-2xl font-semibold tracking-tight text-[#ECECEC] sm:text-[28px]">
             Ask anything about{' '}
-            <span className="text-white">{activeProject.name}</span>
+            <span className="text-white">
+              {selectedPdf || activeProject.name}
+            </span>
           </h1>
           <p className="mt-2 text-sm text-[#9B9B9B]">
-            Every answer is strictly grounded in your project’s PDFs with exact page citations.
+            {selectedPdf
+              ? `Currently focused strictly on ${selectedPdf} with exact page citations.`
+              : 'Every answer is strictly grounded in your project’s PDFs with exact page citations.'}
           </p>
         </div>
 

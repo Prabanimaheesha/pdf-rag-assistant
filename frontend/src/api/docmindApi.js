@@ -49,6 +49,29 @@ export async function deleteProject(projectId) {
   return res.json();
 }
 
+export async function getDefaultRules() {
+  const res = await fetch(`${API_BASE}/rules/default`);
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not load default rules.'));
+  }
+  return res.json();
+}
+
+export async function updateProjectRules(projectId, customRules) {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectId)}/rules`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ custom_rules: customRules }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseError(res, 'Could not save project rules.'));
+  }
+  return res.json();
+}
+
 export async function uploadProjectPdfs(projectId, files) {
   const formData = new FormData();
   for (const file of files) {
@@ -174,8 +197,13 @@ async function consumeSseStream(
 export async function streamProjectChat(
   projectId,
   question,
-  { onToken, onSources, onDone, onError, signal } = {}
+  { selectedPdf = null, onToken, onSources, onDone, onError, signal } = {}
 ) {
+  const payload = { question };
+  if (selectedPdf) {
+    payload.selected_pdf = selectedPdf;
+  }
+
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/chat/stream`,
     {
@@ -184,7 +212,7 @@ export async function streamProjectChat(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify(payload),
       signal,
     }
   );
