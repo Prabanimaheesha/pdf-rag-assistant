@@ -2,7 +2,8 @@
  * DocMind FastAPI & SSE Streaming API Client (Multi-Chat Projects)
  */
 
-const API_BASE = '/api';
+const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const API_BASE = `${API_ORIGIN}/api`;
 
 export function sanitizeErrorMessage(rawMessage, fallback = 'An unexpected error occurred.') {
   const text = typeof rawMessage === 'string' ? rawMessage.trim() : '';

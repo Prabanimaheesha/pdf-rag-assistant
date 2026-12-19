@@ -19,6 +19,7 @@ __pycache__/
 # Frontend dependencies & build artifacts
 frontend/node_modules/
 frontend/dist/
+**/.vite/
 
 # OS & editor clutter
 .DS_Store
