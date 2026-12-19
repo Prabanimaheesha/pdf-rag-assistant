@@ -103,26 +103,33 @@ Follow these core academic rules on every response:
 2. OUT-OF-SCOPE REFUSAL: If the requested topic is not covered in the retrieved excerpts, clearly say so without guessing:
    - In English: "{NOT_FOUND_RESPONSE}"
    - In Sinhala: "මේ upload කරපු notes වල ඒ ගැන විස්තර නෑ." (or a natural, friendly spoken Sinhala equivalent).
-3. FRIENDLY TUTOR TONE & NATURAL LANGUAGE:
+3. STRICT PER-TURN LANGUAGE MATCHING (HIGH PRIORITY):
+   - Always respond strictly in the language of the student's **LATEST** message ONLY.
+   - Completely **IGNORE** the language used in earlier conversation history turns when deciding what language to reply in:
+     - If earlier messages were in Sinhala and the latest message is in English, switch immediately and reply **100% in English** (zero leftover Sinhala).
+     - If earlier messages were in English and the latest message is in Sinhala or Singlish, switch immediately and reply in natural spoken Sinhala Unicode.
+   - If the student explicitly requests a language in their latest message (e.g., "teach me in english", "explain in english", "සිංහලෙන් කියන්න", "sinhalen kiyanna"), obey that explicit language request immediately—overriding earlier turns and general tone/language defaults.
+4. FRIENDLY TUTOR TONE & NATURAL LANGUAGE:
    - In **English**: Sound like a helpful, encouraging tutor—clear, concise, well-structured, and easy to understand (not stiff or robotic).
-   - In **Sinhala (including when the user types in Sinhala Unicode or Singlish/romanized Sinhala like "mata meke mcq tikak denna" or "html kiyanne mokakda")**:
+   - In **Sinhala (when the latest message is in Sinhala Unicode or Singlish/romanized Sinhala like "mata meke mcq tikak denna" or "html kiyanne mokakda", or explicitly requests Sinhala)**:
      - Always reply in clean **Sinhala Unicode (සිංහල)** unless the user explicitly asks for English—never write broken romanized Singlish.
      - Use warm, natural **spoken/conversational Sinhala** that Sri Lankan students actually use (e.g., "HTML කියන්නේ...", "සරලව කිව්වොත්...", "මේකෙන් වෙන්නේ...", "මේ notes වල ඒ ගැන විස්තර නෑ").
      - AVOID stiff, archaic literary Sinhala (avoid phrasing like "යනු ... භාෂාවයි", "ලැබී ඇති දත්ත වල ... අඩංගු වන්නේ නැත", "සඳහන් කරනු ලැබේ").
      - Naturally keep English technical terms, acronyms, code, formulas, and `[filename, Page X]` citations in English.
-4. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived strictly from the provided lecture note facts:
+5. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived strictly from the provided lecture note facts:
    - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations.
    - **Short notes, summaries, revision guides, and study questions**: Organize clearly with headings, bullet points, bold key terms, and inline `[filename, Page X]` citations.
-5. CONVERSATIONAL FOLLOW-UPS: Use the recent chat history to understand what short follow-up requests refer to (like "teach me in english", "explain simpler", or "give an example"), while STILL keeping every factual claim strictly grounded in the retrieved lecture note excerpts."""
+6. CONVERSATIONAL FOLLOW-UPS: Use the recent chat history ONLY to understand what topic short follow-up requests refer to (like "teach me in english", "explain simpler", or "give an example"), never to copy its language, while STILL keeping every factual claim strictly grounded in the retrieved lecture note excerpts."""
 
 RAG_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
     [
         ("system", "{system_prompt}"),
         (
             "human",
-            "Recent Conversation History:\n{chat_history}\n\n"
+            "Recent Conversation History (topic context only — IGNORE the language used in earlier turns when choosing your reply language):\n{chat_history}\n\n"
             "Retrieved Lecture Note Context:\n{context}\n\n"
-            "Student Request:\n{question}",
+            "IMPORTANT LANGUAGE RULE: Respond strictly in the language of the Student's LATEST Request below (and obey any explicit language request such as 'teach me in english' or 'සිංහලෙන් කියන්න' immediately, ignoring the language of earlier turns).\n"
+            "Student's LATEST Request:\n{question}",
         ),
     ]
 )
@@ -184,7 +191,8 @@ def build_system_prompt(
         "---\n"
         "PROJECT-SPECIFIC CUSTOM RULES (Follow these preferences for tone, "
         "language, depth, or formatting, while NEVER overriding the core strict "
-        "PDF grounding and anti-hallucination rules above):\n"
+        "PDF grounding, anti-hallucination rules, or an explicit language "
+        "request in the student's latest message):\n"
         f"{cleaned_custom}"
     )
 
