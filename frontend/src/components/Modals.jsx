@@ -3,6 +3,7 @@ import {
   FileCheck2,
   FileText,
   FolderPlus,
+  Image as ImageIcon,
   Loader2,
   ShieldCheck,
   SlidersHorizontal,
@@ -227,6 +228,19 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const PAST_PAPER_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.webp'];
+const MAX_PAST_PAPER_BYTES = 20 * 1024 * 1024; // 20 MB
+
+function isSupportedPastPaperFile(file) {
+  const lower = (file?.name || '').toLowerCase();
+  return PAST_PAPER_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function isImageFile(file) {
+  const lower = (file?.name || '').toLowerCase();
+  return ['.png', '.jpg', '.jpeg', '.webp'].some((ext) => lower.endsWith(ext));
+}
+
 export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [instructions, setInstructions] = useState('');
@@ -254,11 +268,17 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
 
   if (!isOpen || !project) return null;
 
-  const pickPdf = (fileList) => {
+  const pickPaperFile = (fileList) => {
     const file = Array.from(fileList || [])[0];
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setError('Please select a PDF (.pdf) past paper file.');
+    if (!isSupportedPastPaperFile(file)) {
+      setError(
+        'Please select a PDF (.pdf) or an exam paper photo (.png, .jpg, .jpeg, .webp).'
+      );
+      return;
+    }
+    if (file.size > MAX_PAST_PAPER_BYTES) {
+      setError('File is too large (max 20 MB). Please upload a smaller PDF or image.');
       return;
     }
     setError('');
@@ -268,12 +288,14 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!selectedFile) {
-      setError('Please upload a past paper PDF first.');
+      setError('Please upload a past paper PDF or photo first.');
       return;
     }
     onSolve(selectedFile, instructions.trim());
     onClose();
   };
+
+  const SelectedFileIcon = isImageFile(selectedFile) ? ImageIcon : FileText;
 
   return (
     <div
@@ -310,17 +332,18 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
         </div>
 
         <p className="mt-2 text-xs leading-relaxed text-[#9B9B9B]">
-          Upload an exam past paper to solve each question strictly from{' '}
+          Upload a text PDF, scanned PDF, or exam paper photo to solve each question
+          strictly from{' '}
           <span className="font-medium text-[#ECECEC]">{project.name}</span>’s
-          lecture notes. The past paper won’t be added to your project files.
+          lecture notes. Past papers aren’t added to your project files.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          {/* Past Paper PDF Picker */}
+          {/* Past Paper PDF or Photo Picker */}
           {selectedFile ? (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[#22D3EE]/30 bg-[#171717] px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <FileText className="h-4 w-4 shrink-0 text-[#22D3EE]" />
+                <SelectedFileIcon className="h-4 w-4 shrink-0 text-[#22D3EE]" />
                 <div className="min-w-0">
                   <div
                     className="truncate text-sm font-medium text-[#ECECEC]"
@@ -352,7 +375,7 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragging(false);
-                pickPdf(e.dataTransfer.files);
+                pickPaperFile(e.dataTransfer.files);
               }}
               onClick={() => fileInputRef.current?.click()}
               role="button"
@@ -371,10 +394,10 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
             >
               <UploadCloud className="h-5 w-5 text-[#9B9B9B]" />
               <p className="mt-2 text-xs font-medium text-[#ECECEC]">
-                Drop a Past Paper PDF here, or click to browse
+                Drop a Past Paper PDF or photo here, or click to browse
               </p>
               <p className="mt-0.5 text-[11px] text-[#9B9B9B]">
-                Text-based PDFs only
+                Supports text PDFs, scanned PDFs, and exam photos (JPG, PNG, WEBP · max 20 MB)
               </p>
             </div>
           )}
@@ -382,9 +405,9 @@ export function PastPaperModal({ isOpen, project, onClose, onSolve }) {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,application/pdf"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
             onChange={(e) => {
-              pickPdf(e.target.files);
+              pickPaperFile(e.target.files);
               e.target.value = '';
             }}
             className="hidden"

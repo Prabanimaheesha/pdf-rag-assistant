@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import re
@@ -11,6 +12,7 @@ from typing import Any
 
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
 from pypdf import PdfReader
@@ -33,6 +35,18 @@ BROAD_STUDY_TOP_K: int = 12
 PAST_PAPER_PER_QUESTION_K: int = 4
 MAX_PAST_PAPER_QUESTIONS: int = 25
 MAX_HISTORY_MESSAGES: int = 6
+MAX_PAST_PAPER_SIZE_BYTES: int = 20 * 1024 * 1024  # 20 MB
+MIN_SELECTABLE_TEXT_CHARS: int = 50
+
+SUPPORTED_PAST_PAPER_MIME_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+_ALLOWED_MIME_VALUES: set[str] = set(SUPPORTED_PAST_PAPER_MIME_TYPES.values())
 
 DEFAULT_ACADEMIC_RULES: list[dict[str, str]] = [
     {
@@ -1004,34 +1018,212 @@ def ask_question(
 
 
 # ===== Dedicated Multi-Query Past Paper Solver =====
-def extract_past_paper_text(
+MULTIMODAL_QUESTION_EXTRACTION_SYSTEM_PROMPT: str = """You extract exam questions cleanly from a scanned past paper PDF or exam paper photo using vision.
+
+Rules:
+1. Carefully read every page and section of the attached exam paper image or scanned PDF—even if slightly tilted, photographed, or multi-column.
+2. Extract the distinct exam questions (including sub-parts like 1(a), 1(b) as logical items or grouped cleanly if tightly coupled) in exact paper order.
+3. If optional user instructions filter which questions to answer (e.g., "Only Question 1 & 2" or "Only Part A"), return ONLY those matching questions.
+4. Ignore university cover headers, exam instructions, time/marks banners, and page numbers.
+5. Preserve the original question numbering, exact wording (including math symbols, code, or Sinhala/English text), and any MCQ options if present in the past paper.
+6. Return ONLY a valid JSON array of strings (no markdown code fences, no commentary). Limit to at most 25 questions."""
+
+
+def resolve_past_paper_mime_type(
+    filename: str,
+    content_type: str | None = None,
+) -> str:
+    """Resolve and validate the MIME type for a past paper PDF or image upload."""
+    ext = Path(filename or "").suffix.lower()
+    if ext in SUPPORTED_PAST_PAPER_MIME_TYPES:
+        return SUPPORTED_PAST_PAPER_MIME_TYPES[ext]
+
+    cleaned_ct = (content_type or "").split(";")[0].strip().lower()
+    if cleaned_ct in _ALLOWED_MIME_VALUES:
+        return cleaned_ct
+
+    raise ValueError(
+        "Unsupported past paper format. Please upload a PDF (.pdf) or an exam paper "
+        "image (.png, .jpg, .jpeg, .webp)."
+    )
+
+
+def validate_past_paper_bytes(
+    file_bytes: bytes,
+    filename: str = "past_paper.pdf",
+) -> None:
+    """Validate that uploaded past paper bytes are non-empty and within size limits."""
+    if not file_bytes:
+        raise ValueError(f"The uploaded past paper '{filename}' is empty.")
+    if len(file_bytes) > MAX_PAST_PAPER_SIZE_BYTES:
+        max_mb = MAX_PAST_PAPER_SIZE_BYTES // (1024 * 1024)
+        raise ValueError(
+            f"The uploaded past paper '{filename}' exceeds the {max_mb} MB size limit. "
+            "Please upload a smaller PDF or image."
+        )
+
+
+def _try_extract_pdf_selectable_text(
     pdf_bytes: bytes,
     filename: str = "past_paper.pdf",
 ) -> str:
-    """Extract selectable text from an uploaded past paper PDF without indexing it."""
-    if not pdf_bytes:
-        raise ValueError(f"The uploaded past paper '{filename}' is empty.")
+    """Attempt fast selectable-text extraction from a PDF via ``pypdf``.
 
+    Returns empty string when the PDF appears to be scanned/image-only so the
+    caller can seamlessly fall back to Gemini multimodal vision. Raises a clear
+    ``ValueError`` if the PDF is password-protected or corrupted.
+    """
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
+        if reader.is_encrypted:
+            raise ValueError(
+                f"Past paper '{filename}' is password-protected. "
+                "Please unlock it and try again."
+            )
         page_texts: list[str] = []
         for idx, page in enumerate(reader.pages, start=1):
             text = (page.extract_text() or "").strip()
             if text:
                 page_texts.append(f"[Page {idx}]\n{text}")
+        return "\n\n".join(page_texts)
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError(
             f"Could not open past paper '{filename}'. "
             "Please make sure the PDF is not corrupted or password-protected."
         ) from exc
 
-    if not page_texts:
-        raise ValueError(
-            f"No selectable text was found in '{filename}'. "
-            "Past Paper Solver requires a text-based PDF (scanned image-only PDFs cannot be read)."
-        )
 
-    return "\n\n".join(page_texts)
+def extract_past_paper_text(
+    pdf_bytes: bytes,
+    filename: str = "past_paper.pdf",
+) -> str:
+    """Extract selectable text from a text-based past paper PDF without indexing it."""
+    validate_past_paper_bytes(pdf_bytes, filename=filename)
+    text = _try_extract_pdf_selectable_text(pdf_bytes, filename=filename)
+    if not text:
+        raise ValueError(
+            f"No selectable text was found in '{filename}'."
+        )
+    return text
+
+
+def extract_questions_multimodal(
+    file_bytes: bytes,
+    mime_type: str,
+    filename: str = "past_paper.pdf",
+    instructions: str = "",
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+) -> list[str]:
+    """Use Gemini multimodal vision to extract ordered exam questions from a scanned PDF or image."""
+    validate_past_paper_bytes(file_bytes, filename=filename)
+    chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+
+    cleaned_instructions = (instructions or "").strip() or "None"
+    encoded_b64 = base64.b64encode(file_bytes).decode("utf-8")
+
+    if mime_type == "application/pdf":
+        media_block: dict[str, Any] = {
+            "type": "file",
+            "base64": encoded_b64,
+            "mime_type": "application/pdf",
+        }
+    else:
+        media_block = {
+            "type": "image",
+            "base64": encoded_b64,
+            "mime_type": mime_type,
+        }
+
+    messages = [
+        SystemMessage(content=MULTIMODAL_QUESTION_EXTRACTION_SYSTEM_PROMPT),
+        HumanMessage(
+            content=[
+                {
+                    "type": "text",
+                    "text": (
+                        f"Past Paper File: {filename}\n"
+                        f"Optional User Instructions: {cleaned_instructions}\n\n"
+                        "Extract all matching exam questions from the attached file "
+                        "as a clean ordered JSON array of strings."
+                    ),
+                },
+                media_block,
+            ]
+        ),
+    ]
+
+    try:
+        response = chat_model.invoke(messages)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Failed to read scanned past paper '{filename}' with Gemini vision: {exc}"
+        ) from exc
+
+    questions = _parse_extracted_questions(_extract_response_text(response.content))
+    if not questions:
+        raise ValueError(
+            f"No readable exam questions could be found in '{filename}'. "
+            "Please upload a clearer scan or photo of the past paper."
+        )
+    return questions
+
+
+def extract_questions_from_paper(
+    file_bytes: bytes,
+    filename: str = "past_paper.pdf",
+    mime_type: str | None = None,
+    instructions: str = "",
+    model_name: str = LLM_MODEL,
+    llm: ChatGoogleGenerativeAI | None = None,
+) -> tuple[list[str], str]:
+    """Extract ordered exam questions from a text PDF, scanned PDF, or exam photo.
+
+    Returns:
+        ``(questions, extraction_mode)`` where ``extraction_mode`` is one of
+        ``"pdf_text"``, ``"multimodal_pdf"``, or ``"multimodal_image"``.
+    """
+    validate_past_paper_bytes(file_bytes, filename=filename)
+    resolved_mime = resolve_past_paper_mime_type(filename, mime_type)
+
+    if resolved_mime == "application/pdf":
+        selectable_text = _try_extract_pdf_selectable_text(
+            file_bytes,
+            filename=filename,
+        )
+        meaningful_chars = len(re.sub(r"\s+", "", selectable_text))
+        if meaningful_chars >= MIN_SELECTABLE_TEXT_CHARS:
+            questions = extract_past_paper_questions(
+                selectable_text,
+                instructions=instructions,
+                model_name=model_name,
+                llm=llm,
+            )
+            return questions, "pdf_text"
+
+        # Scanned or image-only PDF: fall back seamlessly to Gemini multimodal vision
+        questions = extract_questions_multimodal(
+            file_bytes=file_bytes,
+            mime_type="application/pdf",
+            filename=filename,
+            instructions=instructions,
+            model_name=model_name,
+            llm=llm,
+        )
+        return questions, "multimodal_pdf"
+
+    # Direct image upload (.png, .jpg, .jpeg, .webp)
+    questions = extract_questions_multimodal(
+        file_bytes=file_bytes,
+        mime_type=resolved_mime,
+        filename=filename,
+        instructions=instructions,
+        model_name=model_name,
+        llm=llm,
+    )
+    return questions, "multimodal_image"
 
 
 def _parse_extracted_questions(raw_output: str) -> list[str]:
@@ -1117,24 +1309,31 @@ def prepare_past_paper_stream(
     per_question_k: int = PAST_PAPER_PER_QUESTION_K,
     model_name: str = LLM_MODEL,
     llm: ChatGoogleGenerativeAI | None = None,
+    fast_llm: ChatGoogleGenerativeAI | None = None,
     embeddings: GoogleGenerativeAIEmbeddings | None = None,
     custom_rules: str = "",
+    mime_type: str | None = None,
 ) -> tuple[Iterator[str], list[dict[str, Any]], list[str]]:
-    """Run multi-query RAG to solve a past paper strictly from project lecture notes."""
-    paper_text = extract_past_paper_text(pdf_bytes, filename=filename)
-
+    """Run multi-query RAG to solve a text PDF, scanned PDF, or exam photo from lecture notes."""
     store = (
         vectorstore
         if vectorstore is not None
         else load_vectorstore(vectorstore_dir, embeddings=embeddings)
     )
     chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
+    extractor_model = (
+        fast_llm
+        if fast_llm is not None
+        else (llm if llm is not None else create_fast_chat_model())
+    )
 
-    questions = extract_past_paper_questions(
-        paper_text,
+    questions, _mode = extract_questions_from_paper(
+        file_bytes=pdf_bytes,
+        filename=filename,
+        mime_type=mime_type,
         instructions=instructions,
         model_name=model_name,
-        llm=chat_model,
+        llm=extractor_model,
     )
 
     all_retrieved_docs: list[Document] = []

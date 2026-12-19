@@ -384,7 +384,7 @@ export default function App() {
 
   const ensureTargetChat = useCallback(
     async (projectId) => {
-      if (activeChatId) return activeChatId;
+      if (activeChatId) return { chatId: activeChatId, createdNew: false };
       const created = await createChat(projectId, 'New Chat');
       const summary = {
         id: created.id,
@@ -400,10 +400,24 @@ export default function App() {
       }));
       setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
       setActiveChatId(created.id);
-      return created.id;
+      return { chatId: created.id, createdNew: true };
     },
     [activeChatId]
   );
+
+  const cleanupOrphanChat = useCallback(async (projectId, chatId) => {
+    try {
+      await deleteChat(projectId, chatId);
+    } catch {
+      // Ignore cleanup failures
+    }
+    setChatsByProject((prev) => ({
+      ...prev,
+      [projectId]: (prev[projectId] || []).filter((c) => c.id !== chatId),
+    }));
+    setActiveChatId((current) => (current === chatId ? null : current));
+    setMessages([]);
+  }, []);
 
   const handleSendMessage = useCallback(
     async (question) => {
@@ -415,8 +429,11 @@ export default function App() {
       setIsStreaming(true);
 
       let targetChatId;
+      let createdNew = false;
       try {
-        targetChatId = await ensureTargetChat(activeProjectId);
+        const res = await ensureTargetChat(activeProjectId);
+        targetChatId = res.chatId;
+        createdNew = res.createdNew;
       } catch (err) {
         setBanner({ type: 'error', text: err.message || 'Could not start chat.' });
         setIsStreaming(false);
@@ -431,12 +448,14 @@ export default function App() {
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      let receivedAnyToken = false;
 
       try {
         await streamChatMessage(activeProjectId, targetChatId, cleaned, {
           selectedPdf,
           signal: controller.signal,
           onToken: (token) => {
+            receivedAnyToken = true;
             setMessages((prev) => {
               if (prev.length === 0) return prev;
               const next = [...prev];
@@ -466,13 +485,17 @@ export default function App() {
           },
           onError: (errMsg) => {
             setBanner({ type: 'error', text: errMsg });
-            setMessages((prev) => {
-              const last = prev[prev.length - 1];
-              if (last?.role === 'assistant' && !last.content) {
-                return prev.slice(0, -1);
-              }
-              return prev;
-            });
+            if (createdNew && !receivedAnyToken) {
+              cleanupOrphanChat(activeProjectId, targetChatId);
+            } else {
+              setMessages((prev) => {
+                const last = prev[prev.length - 1];
+                if (last?.role === 'assistant' && !last.content) {
+                  return prev.slice(0, -1);
+                }
+                return prev;
+              });
+            }
           },
           onDone: () => {
             bumpChatInSidebar(activeProjectId, targetChatId);
@@ -484,13 +507,17 @@ export default function App() {
             type: 'error',
             text: err.message || 'Could not generate a response right now.',
           });
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            if (last?.role === 'assistant' && !last.content) {
-              return prev.slice(0, -1);
-            }
-            return prev;
-          });
+          if (createdNew && !receivedAnyToken) {
+            await cleanupOrphanChat(activeProjectId, targetChatId);
+          } else {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && !last.content) {
+                return prev.slice(0, -1);
+              }
+              return prev;
+            });
+          }
         }
       } finally {
         if (abortControllerRef.current === controller) {
@@ -499,7 +526,14 @@ export default function App() {
         setIsStreaming(false);
       }
     },
-    [activeProjectId, isStreaming, selectedPdf, ensureTargetChat, bumpChatInSidebar]
+    [
+      activeProjectId,
+      isStreaming,
+      selectedPdf,
+      ensureTargetChat,
+      bumpChatInSidebar,
+      cleanupOrphanChat,
+    ]
   );
 
   const handleSolvePastPaper = useCallback(
@@ -514,8 +548,11 @@ export default function App() {
       setIsStreaming(true);
 
       let targetChatId;
+      let createdNew = false;
       try {
-        targetChatId = await ensureTargetChat(activeProjectId);
+        const res = await ensureTargetChat(activeProjectId);
+        targetChatId = res.chatId;
+        createdNew = res.createdNew;
       } catch (err) {
         setBanner({ type: 'error', text: err.message || 'Could not start chat.' });
         setIsStreaming(false);
@@ -525,11 +562,17 @@ export default function App() {
       setMessages((prev) => [
         ...prev,
         { role: 'user', content: userBubble },
-        { role: 'assistant', content: '', sources: [] },
+        {
+          role: 'assistant',
+          content: '',
+          sources: [],
+          statusText: 'Reading past paper & searching your lecture notes…',
+        },
       ]);
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      let receivedAnyToken = false;
 
       try {
         await streamSolvePastPaperInChat(
@@ -539,7 +582,19 @@ export default function App() {
           cleanedInstructions,
           {
             signal: controller.signal,
+            onStatus: (statusMsg) => {
+              setMessages((prev) => {
+                if (prev.length === 0) return prev;
+                const next = [...prev];
+                const last = next[next.length - 1];
+                if (last.role === 'assistant' && !last.content) {
+                  next[next.length - 1] = { ...last, statusText: statusMsg };
+                }
+                return next;
+              });
+            },
             onToken: (token) => {
+              receivedAnyToken = true;
               setMessages((prev) => {
                 if (prev.length === 0) return prev;
                 const next = [...prev];
@@ -547,6 +602,7 @@ export default function App() {
                 if (last.role === 'assistant') {
                   next[next.length - 1] = {
                     ...last,
+                    statusText: undefined,
                     content: (last.content || '') + token,
                   };
                 }
@@ -569,13 +625,17 @@ export default function App() {
             },
             onError: (errMsg) => {
               setBanner({ type: 'error', text: errMsg });
-              setMessages((prev) => {
-                const last = prev[prev.length - 1];
-                if (last?.role === 'assistant' && !last.content) {
-                  return prev.slice(0, -2);
-                }
-                return prev;
-              });
+              if (createdNew && !receivedAnyToken) {
+                cleanupOrphanChat(activeProjectId, targetChatId);
+              } else {
+                setMessages((prev) => {
+                  const last = prev[prev.length - 1];
+                  if (last?.role === 'assistant' && !last.content) {
+                    return prev.slice(0, -2);
+                  }
+                  return prev;
+                });
+              }
             },
             onDone: () => {
               bumpChatInSidebar(activeProjectId, targetChatId);
@@ -588,13 +648,17 @@ export default function App() {
             type: 'error',
             text: err.message || 'Could not solve the past paper right now.',
           });
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            if (last?.role === 'assistant' && !last.content) {
-              return prev.slice(0, -2);
-            }
-            return prev;
-          });
+          if (createdNew && !receivedAnyToken) {
+            await cleanupOrphanChat(activeProjectId, targetChatId);
+          } else {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && !last.content) {
+                return prev.slice(0, -2);
+              }
+              return prev;
+            });
+          }
         }
       } finally {
         if (abortControllerRef.current === controller) {
@@ -603,7 +667,13 @@ export default function App() {
         setIsStreaming(false);
       }
     },
-    [activeProjectId, isStreaming, ensureTargetChat, bumpChatInSidebar]
+    [
+      activeProjectId,
+      isStreaming,
+      ensureTargetChat,
+      bumpChatInSidebar,
+      cleanupOrphanChat,
+    ]
   );
 
   const activePdfCount = activeProject?.pdfs?.length ?? 0;

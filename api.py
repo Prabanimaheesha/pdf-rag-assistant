@@ -24,6 +24,7 @@ from src.config import (
 from src.rag_chain import (
     DEFAULT_ACADEMIC_RULES,
     MAX_HISTORY_MESSAGES,
+    MAX_PAST_PAPER_SIZE_BYTES,
     PAST_PAPER_PER_QUESTION_K,
     create_chat_model,
     create_embeddings,
@@ -32,6 +33,8 @@ from src.rag_chain import (
     load_vectorstore,
     prepare_past_paper_stream,
     prepare_rag_stream,
+    resolve_past_paper_mime_type,
+    validate_past_paper_bytes,
     vectorstore_exists,
 )
 from src.workspace_manager import (
@@ -615,13 +618,31 @@ async def api_chat_solve_past_paper_stream(
         )
 
     filename = Path(file.filename or "").name
-    if not filename or Path(filename).suffix.lower() != ".pdf":
+    if not filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please upload a valid PDF (.pdf) past paper.",
+            detail="Uploaded past paper file is missing a filename.",
         )
 
+    try:
+        resolved_mime = resolve_past_paper_mime_type(filename, file.content_type)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     pdf_bytes = await file.read()
+    try:
+        validate_past_paper_bytes(pdf_bytes, filename=filename)
+    except ValueError as exc:
+        code = (
+            status.HTTP_413_CONTENT_TOO_LARGE
+            if len(pdf_bytes) > MAX_PAST_PAPER_SIZE_BYTES
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
     cleaned_instructions = (instructions or "").strip()
     index_version = int(project.get("index_version", 0))
     custom_rules = str(project.get("custom_rules", ""))
@@ -649,6 +670,13 @@ async def api_chat_solve_past_paper_stream(
                 )
                 return
 
+            yield _sse_event(
+                {
+                    "type": "status",
+                    "message": "Reading past paper & searching your lecture notes...",
+                }
+            )
+
             token_stream, sources, _questions = prepare_past_paper_stream(
                 pdf_bytes=pdf_bytes,
                 filename=filename,
@@ -657,8 +685,10 @@ async def api_chat_solve_past_paper_stream(
                 vectorstore=store,
                 per_question_k=PAST_PAPER_PER_QUESTION_K,
                 llm=get_chat_client(),
+                fast_llm=get_fast_chat_client(),
                 embeddings=get_embeddings_client(),
                 custom_rules=custom_rules,
+                mime_type=resolved_mime,
             )
 
             for chunk in token_stream:
@@ -891,13 +921,31 @@ async def api_solve_past_paper_stream(
         )
 
     filename = Path(file.filename or "").name
-    if not filename or Path(filename).suffix.lower() != ".pdf":
+    if not filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please upload a valid PDF (.pdf) past paper.",
+            detail="Uploaded past paper file is missing a filename.",
         )
 
+    try:
+        resolved_mime = resolve_past_paper_mime_type(filename, file.content_type)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     pdf_bytes = await file.read()
+    try:
+        validate_past_paper_bytes(pdf_bytes, filename=filename)
+    except ValueError as exc:
+        code = (
+            status.HTTP_413_CONTENT_TOO_LARGE
+            if len(pdf_bytes) > MAX_PAST_PAPER_SIZE_BYTES
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
     cleaned_instructions = (instructions or "").strip()
     index_version = int(project.get("index_version", 0))
     custom_rules = str(project.get("custom_rules", ""))
@@ -922,6 +970,13 @@ async def api_solve_past_paper_stream(
                 )
                 return
 
+            yield _sse_event(
+                {
+                    "type": "status",
+                    "message": "Reading past paper & searching your lecture notes...",
+                }
+            )
+
             token_stream, sources, _questions = prepare_past_paper_stream(
                 pdf_bytes=pdf_bytes,
                 filename=filename,
@@ -930,8 +985,10 @@ async def api_solve_past_paper_stream(
                 vectorstore=store,
                 per_question_k=PAST_PAPER_PER_QUESTION_K,
                 llm=get_chat_client(),
+                fast_llm=get_fast_chat_client(),
                 embeddings=get_embeddings_client(),
                 custom_rules=custom_rules,
+                mime_type=resolved_mime,
             )
 
             for chunk in token_stream:

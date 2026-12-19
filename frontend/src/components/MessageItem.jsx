@@ -57,10 +57,17 @@ export default function MessageItem({ message, isStreaming = false }) {
             )}
           </div>
         ) : isStreaming ? (
-          <div className="flex items-center gap-1.5 py-2" aria-label="Generating answer">
-            <span className="docmind-dot h-2 w-2 rounded-full bg-[#9B9B9B]" />
-            <span className="docmind-dot h-2 w-2 rounded-full bg-[#9B9B9B]" />
-            <span className="docmind-dot h-2 w-2 rounded-full bg-[#9B9B9B]" />
+          <div className="flex items-center gap-2.5 py-2" aria-label="Generating answer">
+            <div className="flex items-center gap-1.5">
+              <span className="docmind-dot h-2 w-2 rounded-full bg-[#22D3EE]/80" />
+              <span className="docmind-dot h-2 w-2 rounded-full bg-[#22D3EE]/80" />
+              <span className="docmind-dot h-2 w-2 rounded-full bg-[#22D3EE]/80" />
+            </div>
+            {message.statusText && (
+              <span className="text-xs text-[#9B9B9B] animate-pulse">
+                {message.statusText}
+              </span>
+            )}
           </div>
         ) : null}
 

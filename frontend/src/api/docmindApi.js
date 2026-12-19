@@ -170,7 +170,7 @@ export async function deleteChat(projectId, chatId) {
 
 async function consumeSseStream(
   res,
-  { onToken, onSources, onTitle, onDone, onError } = {}
+  { onStatus, onToken, onSources, onTitle, onDone, onError } = {}
 ) {
   if (!res.body) {
     throw new Error('Streaming is not supported by this browser.');
@@ -194,7 +194,9 @@ async function consumeSseStream(
       return;
     }
 
-    if (evt.type === 'token' && typeof evt.content === 'string') {
+    if (evt.type === 'status' && typeof evt.message === 'string') {
+      onStatus?.(evt.message);
+    } else if (evt.type === 'token' && typeof evt.content === 'string') {
       onToken?.(evt.content);
     } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
       onSources?.(evt.sources);
@@ -277,7 +279,7 @@ export async function streamSolvePastPaperInChat(
   chatId,
   file,
   instructions = '',
-  { onToken, onSources, onTitle, onDone, onError, signal } = {}
+  { onStatus, onToken, onSources, onTitle, onDone, onError, signal } = {}
 ) {
   const formData = new FormData();
   formData.append('file', file);
@@ -300,5 +302,12 @@ export async function streamSolvePastPaperInChat(
     throw new Error(msg);
   }
 
-  await consumeSseStream(res, { onToken, onSources, onTitle, onDone, onError });
+  await consumeSseStream(res, {
+    onStatus,
+    onToken,
+    onSources,
+    onTitle,
+    onDone,
+    onError,
+  });
 }
