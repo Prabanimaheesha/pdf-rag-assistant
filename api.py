@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.config import (
@@ -49,6 +49,7 @@ from src.workspace_manager import (
     get_chat,
     get_project,
     get_project_faiss_dir,
+    get_project_pdf_path,
     list_chats,
     list_projects,
     load_chat_history,
@@ -189,18 +190,21 @@ def _sse_event(payload: dict[str, Any]) -> str:
 
 def _friendly_error_message(exc: Exception) -> str:
     """Translate backend errors into clean, user-friendly messages."""
-    lower = str(exc).lower()
-    if "no extractable text" in lower or "scanned" in lower:
+    raw = str(exc)
+    lower = raw.lower()
+    if "exceeds the" in lower and "limit" in lower:
+        return raw
+    if "no readable text" in lower or "no extractable text" in lower:
         return (
             "We couldn't find readable text in that PDF. "
-            "It appears to be a scanned image or empty file."
+            "It appears to be blank or illegible."
         )
     if "corrupted" in lower or "encrypted" in lower or "failed to parse" in lower:
         return (
             "We couldn't open that PDF. Please verify that it isn't "
             "damaged or password-protected."
         )
-    return str(exc) or "An unexpected error occurred."
+    return raw or "An unexpected error occurred."
 
 
 # ===== Health & Default Rules Endpoints =====
@@ -359,6 +363,36 @@ async def api_remove_pdf(project_id: str, filename: str) -> dict[str, Any]:
 
     evict_project_cache(project_id)
     return updated_project
+
+
+@app.api_route(
+    "/api/projects/{project_id}/files/{filename:path}",
+    methods=["GET", "HEAD"],
+)
+def api_serve_project_pdf(project_id: str, filename: str) -> FileResponse:
+    """Serve a stored project PDF inline for the Side PDF Viewer with path-traversal protection."""
+    try:
+        pdf_path = get_project_pdf_path(project_id, filename)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    safe_disp_name = pdf_path.name.replace('"', "").replace("\r", "").replace("\n", "")
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_disp_name}"',
+            "Cache-Control": "private, max-age=300",
+        },
+    )
 
 
 # ===== Multi-Chat Thread REST Endpoints =====

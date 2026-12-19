@@ -34,6 +34,7 @@ import {
   PastPaperModal,
   ProjectRulesModal,
 } from './components/Modals';
+import PdfViewerPanel from './components/PdfViewerPanel';
 import ProjectHome from './components/ProjectHome';
 import Sidebar from './components/Sidebar';
 
@@ -64,6 +65,7 @@ export default function App() {
   const [pastPaperModalOpen, setPastPaperModalOpen] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState(null);
+  const [pdfViewer, setPdfViewer] = useState(null); // { filename, page, snippet, clickCounter }
 
   const messagesEndRef = useRef(null);
   const abortControllerRef = useRef(null);
@@ -193,11 +195,26 @@ export default function App() {
     }));
   }, []);
 
+  const handleOpenCitation = useCallback(({ filename, page, snippet = '' }) => {
+    if (!filename) return;
+    setPdfViewer((prev) => ({
+      filename,
+      page: Math.max(1, Number(page) || 1),
+      snippet: snippet || '',
+      clickCounter: (prev?.clickCounter || 0) + 1,
+    }));
+    // Auto-collapse left sidebar on narrower viewports so chat + PDF stay roomy
+    if (typeof window !== 'undefined' && window.innerWidth < 1280) {
+      setSidebarOpen(false);
+    }
+  }, []);
+
   const handleOpenProjectHome = useCallback(
     (projectId) => {
       abortActiveStream();
       if (projectId !== activeProjectId) {
         setSelectedPdf(null);
+        setPdfViewer(null);
       }
       setActiveProjectId(projectId);
       setActiveChatId(null);
@@ -214,6 +231,7 @@ export default function App() {
       abortActiveStream();
       if (projectId !== activeProjectId) {
         setSelectedPdf(null);
+        setPdfViewer(null);
       }
       setActiveProjectId(projectId);
       setActiveChatId(chatId);
@@ -348,6 +366,7 @@ export default function App() {
         if (selectedPdf === filename) {
           setSelectedPdf(null);
         }
+        setPdfViewer((prev) => (prev?.filename === filename ? null : prev));
       } catch (err) {
         setBanner({ type: 'error', text: err.message });
       } finally {
@@ -807,6 +826,16 @@ export default function App() {
           </div>
         </header>
 
+        {/* Subtle Uploading Progress Banner */}
+        {isUploading && activeChatId && (
+          <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+            <div className="flex items-center gap-2 rounded-xl border border-[#22D3EE]/25 bg-[#1B1B1B] px-3.5 py-2 text-xs text-[#C8C8C8]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#22D3EE]" />
+              <span>Indexing PDFs (including scanned pages)…</span>
+            </div>
+          </div>
+        )}
+
         {/* Subtle Dismissible Banner */}
         {banner && (
           <div className="mx-auto w-full max-w-3xl px-4 pb-2">
@@ -885,6 +914,7 @@ export default function App() {
                         idx === messages.length - 1 &&
                         msg.role === 'assistant'
                       }
+                      onOpenCitation={handleOpenCitation}
                     />
                   ))}
                   <div ref={messagesEndRef} />
@@ -905,6 +935,15 @@ export default function App() {
           </>
         )}
       </main>
+
+      {/* NotebookLM-Style Right Side PDF Viewer Panel */}
+      {pdfViewer && activeProject && (
+        <PdfViewerPanel
+          projectId={activeProject.id}
+          citation={pdfViewer}
+          onClose={() => setPdfViewer(null)}
+        />
+      )}
 
       {/* Modals */}
       <NewProjectModal

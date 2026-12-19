@@ -338,7 +338,9 @@ export default function Sidebar({
                   {isUploading ? (
                     <>
                       <Loader2 className="h-3 w-3 animate-spin text-[#22D3EE]" />
-                      <span>Reading…</span>
+                      <span title="Indexing PDFs (including scanned pages)...">
+                        Indexing…
+                      </span>
                     </>
                   ) : (
                     <>

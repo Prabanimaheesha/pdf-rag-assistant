@@ -104,6 +104,22 @@ export async function removeProjectPdf(projectId, filename) {
   return res.json();
 }
 
+export function getProjectPdfUrl(projectId, filename, page = 1) {
+  const base = `${API_BASE}/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(filename)}`;
+  const targetPage = Math.max(1, Number(page) || 1);
+  return `${base}#page=${targetPage}`;
+}
+
+export async function checkProjectPdfAvailable(projectId, filename) {
+  const url = `${API_BASE}/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(filename)}`;
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 // ===== Multi-Chat Thread Endpoints =====
 export async function listChats(projectId) {
   const res = await fetch(

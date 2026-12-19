@@ -80,6 +80,49 @@ def get_project_faiss_dir(
     return get_project_dir(project_id, base_dir=base_dir) / FAISS_SUBDIR
 
 
+def get_project_pdf_path(
+    project_id: str,
+    filename: str,
+    base_dir: str | Path | None = None,
+) -> Path:
+    """Resolve and strictly validate the path to a stored PDF inside ``pdfs/``.
+
+    Enforces strict path-traversal protection so the resolved path always stays
+    directly inside ``projects/<project_id>/pdfs/``.
+
+    Raises:
+        ValueError: If ``project_id`` or ``filename`` is invalid or attempts path traversal.
+        FileNotFoundError: If the project or PDF file does not exist on disk.
+    """
+    raw_name = (filename or "").strip()
+    if (
+        not raw_name
+        or "/" in raw_name
+        or "\\" in raw_name
+        or "\x00" in raw_name
+        or raw_name in (".", "..")
+        or ".." in Path(raw_name).parts
+    ):
+        raise ValueError("Invalid PDF filename.")
+
+    project_dir = get_project_dir(project_id, base_dir=base_dir)
+    if not project_dir.is_dir():
+        raise FileNotFoundError(f"Project '{project_id}' does not exist.")
+
+    pdfs_dir = (project_dir / PDFS_SUBDIR).resolve()
+    candidate = (pdfs_dir / raw_name).resolve()
+
+    if not candidate.is_relative_to(pdfs_dir) or candidate.parent != pdfs_dir:
+        raise ValueError("Invalid PDF filename.")
+
+    if not candidate.is_file():
+        raise FileNotFoundError(
+            f"PDF '{raw_name}' is not stored on disk for project '{project_id}'."
+        )
+
+    return candidate
+
+
 def _slugify_name(name: str) -> str:
     """Create a filesystem-safe lowercase slug from a project name."""
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")

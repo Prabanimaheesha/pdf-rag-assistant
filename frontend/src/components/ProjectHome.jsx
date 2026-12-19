@@ -152,10 +152,10 @@ export default function ProjectHome({
               <>
                 <Loader2 className="h-8 w-8 animate-spin text-[#22D3EE]" />
                 <p className="mt-3 text-sm font-medium text-[#ECECEC]">
-                  Reading your PDFs…
+                  Indexing PDFs (including scanned pages)…
                 </p>
                 <p className="mt-1 text-xs text-[#9B9B9B]">
-                  Preparing pages for instant Q&amp;A
+                  Extracting text and preparing pages for instant Q&amp;A
                 </p>
               </>
             ) : (
@@ -271,7 +271,7 @@ export default function ProjectHome({
                   {isUploading ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-[#22D3EE]" />
-                      <span>Reading…</span>
+                      <span>Indexing PDFs (including scanned pages)…</span>
                     </>
                   ) : (
                     <>
