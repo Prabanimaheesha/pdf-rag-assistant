@@ -14,13 +14,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from src.config import EMBEDDING_MODEL, LLM_MODEL, LLM_THINKING_LEVEL, TOP_K
+from src.config import (
+    EMBEDDING_MODEL,
+    FAST_LLM_MODEL,
+    LLM_MODEL,
+    LLM_THINKING_LEVEL,
+    TOP_K,
+)
 from src.rag_chain import (
     DEFAULT_ACADEMIC_RULES,
     MAX_HISTORY_MESSAGES,
     PAST_PAPER_PER_QUESTION_K,
     create_chat_model,
     create_embeddings,
+    create_fast_chat_model,
     generate_chat_title,
     load_vectorstore,
     prepare_past_paper_stream,
@@ -69,6 +76,7 @@ app.add_middleware(
 _cache_lock = threading.RLock()
 _embeddings_client: Any | None = None
 _chat_client: Any | None = None
+_fast_chat_client: Any | None = None
 _vectorstore_cache: dict[tuple[str, int], Any] = {}
 
 
@@ -91,6 +99,15 @@ def get_chat_client() -> Any:
                 thinking_level=LLM_THINKING_LEVEL,
             )
         return _chat_client
+
+
+def get_fast_chat_client() -> Any:
+    """Return a cached fast Gemini client for sub-second contextualization and titling."""
+    global _fast_chat_client
+    with _cache_lock:
+        if _fast_chat_client is None:
+            _fast_chat_client = create_fast_chat_model(model_name=FAST_LLM_MODEL)
+        return _fast_chat_client
 
 
 def get_cached_vectorstore(project_id: str, index_version: int) -> Any | None:
@@ -131,10 +148,11 @@ def evict_project_cache(project_id: str) -> None:
 
 def clear_all_caches() -> None:
     """Clear all in-memory clients and cached vectorstores (primarily for testing)."""
-    global _embeddings_client, _chat_client
+    global _embeddings_client, _chat_client, _fast_chat_client
     with _cache_lock:
         _embeddings_client = None
         _chat_client = None
+        _fast_chat_client = None
         _vectorstore_cache.clear()
 
 
@@ -510,6 +528,7 @@ def api_chat_thread_stream(
 
             recent_history = prior_messages[-MAX_HISTORY_MESSAGES:]
             chat_client = get_chat_client()
+            fast_client = get_fast_chat_client()
 
             token_stream, sources = prepare_rag_stream(
                 question=cleaned_question,
@@ -517,6 +536,7 @@ def api_chat_thread_stream(
                 top_k=TOP_K,
                 vectorstore=store,
                 llm=chat_client,
+                fast_llm=fast_client,
                 embeddings=get_embeddings_client(),
                 chat_history=recent_history,
                 custom_rules=custom_rules,
@@ -542,7 +562,7 @@ def api_chat_thread_stream(
             )
 
             if should_auto_title:
-                new_title = generate_chat_title(cleaned_question, llm=chat_client)
+                new_title = generate_chat_title(cleaned_question, llm=fast_client)
                 rename_chat(project_id, chat_id, new_title)
                 yield _sse_event({"type": "title", "title": new_title})
 
@@ -795,6 +815,7 @@ def api_chat_stream(
                 top_k=TOP_K,
                 vectorstore=store,
                 llm=get_chat_client(),
+                fast_llm=get_fast_chat_client(),
                 embeddings=get_embeddings_client(),
                 chat_history=recent_history,
                 custom_rules=custom_rules,
