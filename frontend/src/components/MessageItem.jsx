@@ -2,13 +2,12 @@ import React, { useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { BookOpen, Check, ChevronDown, Copy, FileText } from 'lucide-react';
+import {
+  parseCiteHref,
+  parseSingleCitation,
+  transformInlineCitations,
+} from '../utils/citations';
 import { DocMindAvatar } from './DocMindLogo';
-
-const CITE_SCHEME = '#docmind-cite:';
-
-// Matches inline citations like [notes.pdf, Page 4], [L4.pdf, Page 12, 22], [doc.pdf | Pages 3, 5]
-const INLINE_CITATION_RE =
-  /\[([^[\]\n]+?\.pdf)\s*[,|]\s*(?:Pages?|p\.?)\s*(\d+(?:\s*(?:,|&|and|-|–)\s*\d+)*)\]/gi;
 
 function trimExcerpt(text, maxChars = 190) {
   const clean = (text || '').replace(/\s+/g, ' ').trim();
@@ -17,49 +16,43 @@ function trimExcerpt(text, maxChars = 190) {
 }
 
 /**
- * Transform inline PDF citations outside code spans/blocks into clickable markdown links
- * using our internal #docmind-cite: scheme.
+ * Unified clickable cyan citation badge supporting single-page, multi-page, and range citations:
+ * e.g. `📄 L4_XPath and XQuery.pdf · p. 36 · p. 40`
  */
-function transformInlineCitations(markdown) {
-  if (!markdown) return '';
-  // Split around fenced code blocks and inline code so code samples stay untouched
-  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
-  return segments
-    .map((segment, idx) => {
-      if (idx % 2 === 1) return segment; // code block or inline code
-      return segment.replace(INLINE_CITATION_RE, (_match, rawFile, rawPages) => {
-        const filename = rawFile.trim();
-        const encodedFile = encodeURIComponent(filename);
-        const pageNums = rawPages.match(/\d+/g) || ['1'];
-        const uniquePages = [...new Set(pageNums)];
+function CitationBadge({ filename, pages, onOpenPage }) {
+  const firstPage = pages[0]?.page || 1;
 
-        return uniquePages
-          .map((pageStr, pIdx) => {
-            const label =
-              pIdx === 0 ? `${filename} · p. ${pageStr}` : `p. ${pageStr}`;
-            return `[${label}](${CITE_SCHEME}${encodedFile}:${pageStr})`;
-          })
-          .join(' ');
-      });
-    })
-    .join('');
-}
+  return (
+    <span className="mx-0.5 inline-flex max-w-full flex-wrap items-center rounded-md border border-[#22D3EE]/25 bg-[#22D3EE]/10 align-baseline text-[11.5px] font-medium leading-tight text-[#7DD3FC] transition-colors hover:border-[#22D3EE]/45">
+      <button
+        type="button"
+        onClick={() => onOpenPage(filename, firstPage)}
+        title={`Open ${filename} at Page ${firstPage}`}
+        className="inline-flex max-w-[260px] items-center gap-1 rounded-l-md px-1.5 py-0.5 text-left transition-colors hover:bg-[#22D3EE]/20 hover:text-white cursor-pointer"
+      >
+        <FileText className="h-3 w-3 shrink-0 opacity-90" />
+        <span className="truncate">{filename}</span>
+      </button>
 
-function parseCiteHref(href) {
-  if (!href || !href.startsWith(CITE_SCHEME)) return null;
-  const body = href.slice(CITE_SCHEME.length);
-  const lastColon = body.lastIndexOf(':');
-  if (lastColon <= 0) return null;
-  const encodedFile = body.slice(0, lastColon);
-  const pageNum = parseInt(body.slice(lastColon + 1), 10);
-  try {
-    return {
-      filename: decodeURIComponent(encodedFile),
-      page: Number.isFinite(pageNum) && pageNum > 0 ? pageNum : 1,
-    };
-  } catch {
-    return null;
-  }
+      {pages.map((item, idx) => (
+        <React.Fragment key={`${item.spec}-${idx}`}>
+          <span className="select-none text-[#22D3EE]/45" aria-hidden="true">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenPage(filename, item.page)}
+            title={`Jump to ${filename} — Page ${item.page}`}
+            className={`px-1.5 py-0.5 transition-colors hover:bg-[#22D3EE]/25 hover:text-white cursor-pointer ${
+              idx === pages.length - 1 ? 'rounded-r-md' : ''
+            }`}
+          >
+            {item.label}
+          </button>
+        </React.Fragment>
+      ))}
+    </span>
+  );
 }
 
 export default function MessageItem({
@@ -85,6 +78,14 @@ export default function MessageItem({
     if (exact?.snippet) return exact.snippet;
     const sameFile = sources.find((s) => s.source === filename);
     return sameFile?.snippet || '';
+  };
+
+  const handleOpenPage = (filename, page) => {
+    onOpenCitation?.({
+      filename,
+      page,
+      snippet: findMatchingSnippet(filename, page),
+    });
   };
 
   const handleCopy = async () => {
@@ -123,24 +124,11 @@ export default function MessageItem({
                   const parsed = parseCiteHref(href);
                   if (parsed) {
                     return (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenCitation?.({
-                            filename: parsed.filename,
-                            page: parsed.page,
-                            snippet: findMatchingSnippet(
-                              parsed.filename,
-                              parsed.page
-                            ),
-                          })
-                        }
-                        title={`Open ${parsed.filename} at Page ${parsed.page}`}
-                        className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[#22D3EE]/25 bg-[#22D3EE]/10 px-1.5 py-0.5 align-baseline text-[11.5px] font-medium leading-tight text-[#7DD3FC] no-underline transition-colors hover:border-[#22D3EE]/55 hover:bg-[#22D3EE]/20 hover:text-white cursor-pointer"
-                      >
-                        <FileText className="h-3 w-3 shrink-0 opacity-85" />
-                        <span>{children}</span>
-                      </button>
+                      <CitationBadge
+                        filename={parsed.filename}
+                        pages={parsed.pages}
+                        onOpenPage={handleOpenPage}
+                      />
                     );
                   }
                   return (
@@ -152,6 +140,32 @@ export default function MessageItem({
                     >
                       {children}
                     </a>
+                  );
+                },
+                code: ({ className, children, ...props }) => {
+                  // Defense-in-depth: intercept inline <code> whose full text is a citation
+                  const isInlineCode = !className;
+                  const rawText = Array.isArray(children)
+                    ? children.map((c) => (typeof c === 'string' ? c : '')).join('')
+                    : typeof children === 'string'
+                      ? children
+                      : '';
+                  if (isInlineCode && rawText && !rawText.includes('\n')) {
+                    const citation = parseSingleCitation(rawText);
+                    if (citation) {
+                      return (
+                        <CitationBadge
+                          filename={citation.filename}
+                          pages={citation.pages}
+                          onOpenPage={handleOpenPage}
+                        />
+                      );
+                    }
+                  }
+                  return (
+                    <code className={className} {...props}>
+                      {children}
+                    </code>
                   );
                 },
               }}
@@ -232,13 +246,7 @@ export default function MessageItem({
               <button
                 key={`${src.source}-${src.page}-${idx}`}
                 type="button"
-                onClick={() =>
-                  onOpenCitation?.({
-                    filename: src.source,
-                    page: src.page,
-                    snippet: src.snippet,
-                  })
-                }
+                onClick={() => handleOpenPage(src.source, src.page)}
                 title={`Open ${src.source} at Page ${src.page}`}
                 className="group/cite flex flex-col rounded-xl border border-white/[0.08] bg-[#191919] p-3 text-left transition-all hover:border-[#22D3EE]/40 hover:bg-[#222222] cursor-pointer"
               >
