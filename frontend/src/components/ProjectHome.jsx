@@ -17,6 +17,33 @@ import {
 import ChatComposer from './ChatComposer';
 import { DocMindHeroLogo } from './DocMindLogo';
 
+const STUDY_ACTION_CHIPS = [
+  {
+    emoji: '📝',
+    label: 'Exam Cheat Sheet',
+    prompt:
+      'Create a concise, structured 1-page exam revision cheat sheet covering the most important concepts from these notes.',
+  },
+  {
+    emoji: '🎯',
+    label: '10 Practice MCQs',
+    prompt:
+      'Generate 10 practice MCQs covering key concepts across these notes.',
+  },
+  {
+    emoji: '💡',
+    label: 'Key Definitions',
+    prompt:
+      'List the most important definitions, terms, and formulas from these notes in a clean study format.',
+  },
+  {
+    emoji: '📋',
+    label: 'Key Exam Topics',
+    prompt:
+      'Identify and briefly summarize the most likely high-priority exam topics from these notes.',
+  },
+];
+
 const STARTER_CARDS = [
   {
     icon: HelpCircle,
@@ -225,6 +252,25 @@ export default function ProjectHome({
           isUploading={isUploading}
           focusSignal={composerFocusSignal}
         />
+
+        {/* One-Click Study Action Chips */}
+        <div
+          className="mt-4 flex flex-wrap items-center justify-center gap-2"
+          aria-label="Quick study actions"
+        >
+          {STUDY_ACTION_CHIPS.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              disabled={isStreaming || isUploading}
+              onClick={() => onSendMessage(chip.prompt)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#1A1A1A] px-3.5 py-1.5 text-xs font-medium text-[#D4D4D4] transition-all hover:border-[#22D3EE]/40 hover:bg-[#262626] hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            >
+              <span aria-hidden="true">{chip.emoji}</span>
+              <span>{chip.label}</span>
+            </button>
+          ))}
+        </div>
 
         {/* Pill Tabs: Chats | Sources */}
         <div className="mt-8">

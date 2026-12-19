@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpenCheck,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -8,15 +9,50 @@ import {
   XCircle,
 } from 'lucide-react';
 
+function buildReviewMistakesPrompt(wrongAnswers) {
+  const count = wrongAnswers.length;
+  const header =
+    count === 1
+      ? 'Please help me review the 1 MCQ I answered incorrectly from the quiz above, strictly grounded in my uploaded lecture notes with [filename.pdf, Page X] citations.'
+      : `Please help me review the ${count} MCQs I answered incorrectly from the quiz above, strictly grounded in my uploaded lecture notes with [filename.pdf, Page X] citations.`;
+
+  const instructions = [
+    'For each missed question:',
+    '1. Gently explain why my chosen option was incorrect.',
+    '2. Clearly explain the correct concept with a simple, relatable example based strictly on the lecture notes (including exact [filename.pdf, Page X] citations).',
+  ].join('\n');
+
+  const items = wrongAnswers
+    .map((item) => {
+      const cleanStem = (item.question || '').replace(/\s+/g, ' ').trim();
+      const pickedLabel = item.pickedText
+        ? `${item.picked}) ${item.pickedText.replace(/\s+/g, ' ').trim()}`
+        : item.picked;
+      const correctLabel = item.correctText
+        ? `${item.correct}) ${item.correctText.replace(/\s+/g, ' ').trim()}`
+        : item.correct;
+      return [
+        `- Question ${item.number}: ${cleanStem}`,
+        `  - My chosen option: ${pickedLabel}`,
+        `  - Correct option: ${correctLabel}`,
+      ].join('\n');
+    })
+    .join('\n\n');
+
+  return `${header}\n\n${instructions}\n\nQuestions I missed:\n${items}`;
+}
+
 /**
  * Interactive Active Recall MCQ Card Set.
  * Renders options A-D as clickable buttons, hides answers/explanations until chosen
- * or revealed, tracks live score, and uses DocMind's Markdown + clickable citation
- * renderer for stems, options, and explanations.
+ * or revealed, tracks live score, supports reviewing missed questions, and uses
+ * DocMind's Markdown + clickable citation renderer for stems, options, and explanations.
  */
 export default function InteractiveMcqQuiz({
   mcqs,
   renderMarkdown,
+  onReviewMistakes,
+  isChatStreaming = false,
 }) {
   // { [mcqId]: 'A' | 'B' | 'C' | 'D' }
   const [selectedByCard, setSelectedByCard] = useState({});
@@ -25,30 +61,53 @@ export default function InteractiveMcqQuiz({
 
   const totalCount = mcqs.length;
 
-  const { answeredCount, correctCount, allRevealed } = useMemo(() => {
+  const { answeredCount, correctCount, allRevealed, wrongAnswers } = useMemo(() => {
     let answered = 0;
     let correct = 0;
     let revealed = 0;
+    const missed = [];
 
-    for (const mcq of mcqs) {
+    mcqs.forEach((mcq, idx) => {
       const picked = selectedByCard[mcq.id];
       if (picked) {
         answered += 1;
         if (picked === mcq.correctOption) {
           correct += 1;
+        } else {
+          const pickedOpt = mcq.options.find((o) => o.letter === picked);
+          const correctOpt = mcq.options.find(
+            (o) => o.letter === mcq.correctOption
+          );
+          missed.push({
+            id: mcq.id,
+            number: idx + 1,
+            question: mcq.question,
+            picked,
+            pickedText: pickedOpt?.text || '',
+            correct: mcq.correctOption,
+            correctText: correctOpt?.text || '',
+          });
         }
       }
       if (picked || revealedByCard[mcq.id]) {
         revealed += 1;
       }
-    }
+    });
 
     return {
       answeredCount: answered,
       correctCount: correct,
       allRevealed: revealed === totalCount && totalCount > 0,
+      wrongAnswers: missed,
     };
   }, [mcqs, selectedByCard, revealedByCard, totalCount]);
+
+  const wrongCount = wrongAnswers.length;
+
+  const handleReviewMistakes = () => {
+    if (wrongCount === 0 || isChatStreaming || !onReviewMistakes) return;
+    onReviewMistakes(buildReviewMistakesPrompt(wrongAnswers));
+  };
 
   const handleSelectOption = (mcqId, letter) => {
     if (selectedByCard[mcqId]) return; // Already locked
@@ -111,7 +170,20 @@ export default function InteractiveMcqQuiz({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {wrongCount > 0 && onReviewMistakes && (
+            <button
+              type="button"
+              disabled={isChatStreaming}
+              onClick={handleReviewMistakes}
+              title="Ask DocMind to explain only the questions you got wrong"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/15 px-3 py-1 text-xs font-semibold text-amber-200 transition-all hover:border-amber-300/65 hover:bg-amber-400/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            >
+              <BookOpenCheck className="h-3.5 w-3.5 text-amber-300" />
+              <span>Review Mistakes ({wrongCount})</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleToggleRevealAll}
@@ -272,6 +344,29 @@ export default function InteractiveMcqQuiz({
           </div>
         );
       })}
+
+      {/* Convenient bottom Review Mistakes callout when user has missed questions */}
+      {wrongCount > 0 && onReviewMistakes && (
+        <div
+          data-no-print="true"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.07] px-3.5 py-2.5"
+        >
+          <p className="text-xs text-[#D4D4D4]">
+            Got <span className="font-semibold text-amber-200">{wrongCount}</span>{' '}
+            {wrongCount === 1 ? 'question' : 'questions'} wrong? Let DocMind break{' '}
+            {wrongCount === 1 ? 'it' : 'them'} down with simple examples from your notes.
+          </p>
+          <button
+            type="button"
+            disabled={isChatStreaming}
+            onClick={handleReviewMistakes}
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-400/15 px-3.5 py-1.5 text-xs font-semibold text-amber-200 transition-all hover:border-amber-300/70 hover:bg-amber-400/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+          >
+            <BookOpenCheck className="h-3.5 w-3.5 text-amber-300" />
+            <span>Review Mistakes ({wrongCount})</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

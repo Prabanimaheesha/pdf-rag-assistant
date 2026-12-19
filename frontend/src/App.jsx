@@ -994,7 +994,9 @@ export default function App() {
                         idx === messages.length - 1 &&
                         msg.role === 'assistant'
                       }
+                      isAnyStreaming={isStreaming}
                       onOpenCitation={handleOpenCitation}
+                      onSendFollowUp={handleSendMessage}
                       chatTitle={activeChatTitle}
                       projectName={activeProject?.name || ''}
                     />

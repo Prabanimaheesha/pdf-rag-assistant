@@ -70,7 +70,9 @@ function CitationBadge({ filename, pages, onOpenPage }) {
 export default function MessageItem({
   message,
   isStreaming = false,
+  isAnyStreaming = false,
   onOpenCitation,
+  onSendFollowUp,
   chatTitle = '',
   projectName = '',
 }) {
@@ -249,6 +251,8 @@ export default function MessageItem({
               <InteractiveMcqQuiz
                 mcqs={parsedMcqData.mcqs}
                 renderMarkdown={renderMarkdownBlock}
+                onReviewMistakes={onSendFollowUp}
+                isChatStreaming={isAnyStreaming}
               />
 
               {parsedMcqData.outro && (
