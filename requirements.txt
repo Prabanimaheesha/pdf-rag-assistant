@@ -1,8 +1,13 @@
-streamlit
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
 langchain
+langchain-core
 langchain-community
 langchain-google-genai
 langchain-text-splitters
 pypdf
 faiss-cpu
 python-dotenv
+streamlit
