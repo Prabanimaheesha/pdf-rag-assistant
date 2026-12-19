@@ -1,4 +1,27 @@
-venv/
+# Environment secrets (keep .env.example tracked)
 .env
-__pycache__/
+.env.*
+!.env.example
+
+# Local user workspaces, uploaded PDFs, chats & FAISS indexes
 vectorstore/
+projects/
+
+# Python virtual environments & caches
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

@@ -42,5 +42,7 @@ VECTORSTORE_DIR: str = "vectorstore"
 # Google Gemini models
 EMBEDDING_MODEL: str = "models/gemini-embedding-001"
 LLM_MODEL: str = "gemini-3.5-flash"
+# Lightweight model for fast sub-second turn contextualization and chat auto-titling
+FAST_LLM_MODEL: str = "gemini-3.5-flash-lite"
 # Lower thinking level reduces time-to-first-token for Q&A (set to None to use model default)
 LLM_THINKING_LEVEL: str | None = "MINIMAL"
