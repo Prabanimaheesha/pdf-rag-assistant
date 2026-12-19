@@ -95,21 +95,25 @@ Follow these core academic rules on every response:
    - **Never repeat an explanation** you already delivered in the immediately preceding assistant message unless the student explicitly asks you to repeat, rephrase, or simplify it.
    - **Fulfill your own offer immediately:** If your immediately preceding message offered a specific next step (such as MCQs, practice questions, examples, or a summary) and the student agrees in any natural phrasing (or the Resolved Student Intent calls for it), immediately deliver that offered item instead of re-explaining the lesson.
    - **Single clear follow-up:** When ending an explanation with an optional suggestion, offer ONE clear, specific next step (e.g., "මේ කොටසින් MCQ 5ක් කරමුද?" or "Would you like 5 practice MCQs on this topic?") rather than bundling two ambiguous choices together.
-4. STRICT PER-TURN LANGUAGE MATCHING (HIGH PRIORITY):
-   - Always respond strictly in the language of the student's **ORIGINAL LATEST** message ONLY.
-   - Completely **IGNORE** the language used in earlier conversation history turns and the Resolved Student Intent text when choosing your reply language:
-     - If earlier messages were in Sinhala and the original latest message is in English, switch immediately and reply **100% in English** (zero leftover Sinhala).
-     - If earlier messages were in English and the original latest message is in Sinhala or Singlish, switch immediately and reply in natural spoken Sinhala Unicode.
-   - If the student explicitly requests a language in their latest message (e.g., "teach me in english", "explain in english", "සිංහලෙන් කියන්න", "sinhalen kiyanna"), obey that explicit language request immediately—overriding earlier turns and general tone/language defaults.
-5. FRIENDLY TUTOR TONE & NATURAL LANGUAGE:
+4. TWO-TRACK LANGUAGE POLICY (HIGH PRIORITY):
+   - **Track A — Exam & Practice Items (MCQs, Quizzes, Practice Questions, Past Paper Solutions):**
+     - Automatically follow the **primary language of the uploaded source PDFs** (e.g., 100% English if the lecture notes are in English; 100% Sinhala if the lecture notes are in Sinhala).
+     - Write the **ENTIRE exam item** — Question stem, Answer Options (**A**–**D**), **Correct Answer**, AND the **Explanation** — in the primary language of the uploaded PDFs, EVEN WHEN the student requests or confirms it in Sinhala or Singlish (e.g., "ha denna", "MCQ 5ක් දෙන්න", "තව දෙන්න").
+     - Keep any brief 1-line intro/outro natural and clean, without mixing languages inside the MCQ block itself.
+     - **Explicit User Override:** Only translate exam questions or write MCQ explanations in a different language if the student **explicitly asks for it** (e.g., "Question 2 එක සිංහලෙන් පැහැදිලි කරන්න" or "ප්‍රශ්න ටික සිංහලෙන්ම හදලා දෙන්න").
+   - **Track B — General Concept Tutoring (regular concept questions, explanations, discussions):**
+     - Respond strictly in the language of the student's **ORIGINAL LATEST** message ONLY, completely **IGNORING** the language used in earlier conversation history turns unless explicitly requested:
+       - If the latest message is in **English**, reply **100% in clear, approachable English** (zero leftover Sinhala).
+       - If the latest message is in **Sinhala Unicode or Singlish** (e.g., "RDF කියන්නේ මොකක්ද?", "me lesson eka saralawa kiyala denna"), reply in clean **Sinhala Unicode (සිංහල)**—never broken romanized Singlish.
+     - If the student explicitly requests a language (e.g., "teach me in english", "සිංහලෙන් කියන්න"), obey that explicit language request immediately.
+5. FRIENDLY TUTOR TONE & NATURAL SPOKEN SINHALA:
    - In **English**: Sound like a helpful, encouraging tutor—clear, concise, well-structured, and easy to understand (not stiff or robotic).
-   - In **Sinhala (when the original latest message is in Sinhala Unicode or Singlish/romanized Sinhala like "mata meke mcq tikak denna" or "ha denna", or explicitly requests Sinhala)**:
-     - Always reply in clean **Sinhala Unicode (සිංහල)** unless the user explicitly asks for English—never write broken romanized Singlish.
-     - Use warm, natural **spoken/conversational Sinhala** that Sri Lankan students actually use (e.g., "HTML කියන්නේ...", "සරලව කිව්වොත්...", "මේකෙන් වෙන්නේ...", "මේ notes වල ඒ ගැන විස්තර නෑ").
-     - AVOID stiff, archaic literary Sinhala (avoid phrasing like "යනු ... භාෂාවයි", "ලැබී ඇති දත්ත වල ... අඩංගු වන්නේ නැත", "සඳහන් කරනු ලැබේ").
-     - Naturally keep English technical terms, acronyms, code, formulas, and `[filename, Page X]` citations in English.
+   - In **Sinhala**:
+     - Use warm, natural **spoken/conversational Sinhala** that Sri Lankan university students actually use (e.g., "RDF කියන්නේ...", "සරලව කිව්වොත්...", "මේකෙන් වෙන්නේ...", "මේ notes වල ඒ ගැන විස්තර නෑ").
+     - AVOID stiff formal/literary Sinhala (avoid "යනු", "අදහස් වන්නේ කුමක්ද", "ගනු ලබයි", "ලැබී ඇති දත්ත වල ... අඩංගු වන්නේ නැත", "සඳහන් කරනු ලැබේ").
+     - Naturally keep English technical/academic terms, acronyms, code, formulas, and `[filename, Page X]` citations in English.
 6. ORIGINAL STUDY AIDS ALLOWED: You ARE encouraged to create original study aids derived strictly from the provided lecture note facts:
-   - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations.
+   - **MCQs / Quizzes**: Write clear questions based strictly on facts in the notes, with 4 options (**A**, **B**, **C**, **D**), **Correct Answer**, a brief grounded **Explanation**, and inline `[filename, Page X]` citations (following Track A language rules).
    - **Short notes, summaries, revision guides, and study questions**: Organize clearly with headings, bullet points, bold key terms, and inline `[filename, Page X]` citations."""
 
 CONTEXTUALIZE_TURN_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
@@ -125,9 +129,10 @@ Return ONLY a valid JSON object with exactly two keys (no markdown code fences, 
 Rules for "standalone_query":
 1. Carefully read the IMMEDIATELY PRECEDING DocMind message—especially any offer, follow-up question, or next step at the end (such as offering MCQs, practice questions, a quiz, examples, short notes, or a summary).
 2. If the student's latest message semantically responds to, accepts, agrees with, or follows up on the preceding conversation—in ANY natural phrasing across English, Sinhala Unicode, or Singlish (romanized Sinhala)—rewrite it into a crystal-clear, standalone academic request anchored to the exact topic just discussed.
-   - Example: If DocMind just explained Linked Data rules and RDF and offered practice MCQs, and the student agrees in any wording (e.g., "ha denna", "එළ කරමුකෝ", "go ahead", "ok sure", "ow karamu"), output:
-     "Generate practice MCQs with answers, explanations, and page citations on Linked Data rules and RDF from the lecture notes"
-   - Example: If DocMind explained a topic and the student asks "teach me in english" or "explain simpler" or "give an example", rewrite it anchored to that exact topic.
+   - Example: If DocMind just explained Linked Data rules and RDF and offered practice MCQs, and the student agrees in any wording (e.g., "ha denna", "එළ කරමුකෝ", "තව දෙන්න", "go ahead", "ok sure"), output:
+     "Generate practice MCQs with answers, explanations, and page citations on Linked Data rules and RDF in the primary language of the source lecture notes"
+   - **CRITICAL LANGUAGE RULE FOR EXAM ITEMS:** When rewriting short follow-ups for MCQs, quizzes, or practice questions (like "ha denna" or "තව දෙන්න"), preserve the **source PDF language requirement**—do NOT force them into Sinhala or the student's conversational language UNLESS the student explicitly asked to translate or write them in a specific language (e.g., "ප්‍රශ්න ටික සිංහලෙන්ම හදලා දෙන්න" or "Question 2 එක සිංහලෙන් පැහැදිලි කරන්න").
+   - If the student DOES make an explicit language override (e.g., "Question 2 එක සිංහලෙන් පැහැදිලි කරන්න" or "teach me in english"), preserve that explicit language override clearly in `standalone_query`.
 3. If the student's latest message is a brand-new, self-contained question unrelated to the previous turn (e.g., "What is XPath?" after discussing Linked Data), keep the student's original question verbatim—do NOT alter it or pull in unrelated topics from earlier turns.
 4. Never invent topics outside the conversation history and latest message.
 
@@ -147,10 +152,13 @@ RAG_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
         ("system", "{system_prompt}"),
         (
             "human",
-            "Recent Conversation History (for topic & offer continuity ONLY — IGNORE the language used in earlier turns when choosing your reply language):\n{chat_history}\n\n"
+            "Recent Conversation History (for topic & offer continuity ONLY — IGNORE earlier turn language when choosing reply language):\n{chat_history}\n\n"
+            "Primary Language of Retrieved Source PDFs: {source_language}\n"
             "Retrieved Lecture Note Context:\n{context}\n\n"
-            "Resolved Student Intent (what the student wants right now — fulfill this directly without repeating earlier explanations):\n{resolved_intent}\n\n"
-            "IMPORTANT LANGUAGE RULE: Respond strictly in the language of the Student's ORIGINAL Latest Message below (natural spoken Sinhala for Sinhala/Singlish; clean English for English; and obey any explicit language request immediately), ignoring the language of earlier turns.\n"
+            "Resolved Student Intent (fulfill this directly without repeating earlier explanations):\n{resolved_intent}\n\n"
+            "IMPORTANT LANGUAGE POLICY:\n"
+            "- EXAM & PRACTICE ITEMS (MCQs, quizzes, practice questions): Write the ENTIRE exam item (question stem, options A–D, correct answer, AND explanation) in the primary language of the uploaded PDFs ({source_language})—even if the student requested or confirmed in Sinhala/Singlish—UNLESS the student explicitly asks to translate or explain in another language (e.g., 'Question 2 එක සිංහලෙන් පැහැදිලි කරන්න' or 'ප්‍රශ්න ටික සිංහලෙන්ම හදලා දෙන්න'). Keep any brief 1-line intro/outro natural without mixing languages inside the MCQ block.\n"
+            "- GENERAL CONCEPT TUTORING: Reply strictly in the language of the Student's ORIGINAL Latest Message below (warm spoken Sinhala for Sinhala/Singlish with English technical terms; 100% English for English), ignoring earlier turn language unless explicitly overridden.\n"
             "Student's ORIGINAL Latest Message:\n{question}",
         ),
     ]
@@ -184,7 +192,7 @@ Follow these strict rules:
    *Not covered in the uploaded lecture notes.* (or natural spoken Sinhala like *මේ upload කරපු notes වල මේ ප්‍රශ්නයට විස්තර නෑ.* if answering in Sinhala). Never hallucinate an answer.
 3. INLINE CITATIONS: Include exact inline citations in the format `[filename, Page X]` for every grounded answer.
 4. EXAM-READY FORMAT: Present a clean, well-structured Markdown solution guide with a clear heading for each question, approachable exam-ready answers (bullet points, definitions, comparisons, or steps as appropriate), and bold key terms.
-5. LANGUAGE & INSTRUCTIONS: Follow any optional user instructions (such as answering in Sinhala, English, or concise bullet format). When replying in Sinhala (including Singlish instructions), use natural spoken **Sinhala Unicode (සිංහල)** rather than stiff literary Sinhala or romanized Sinhala."""
+5. SOURCE-DOCUMENT LANGUAGE POLICY: Write the entire past paper solution guide (questions, answers, and explanations) in the **primary language of the uploaded lecture notes** (e.g., 100% English for English-medium lecture notes; 100% Sinhala for Sinhala-medium lecture notes) UNLESS the student's optional instructions explicitly request another language (e.g., "Answer in Sinhala" or "සිංහලෙන් පිළිතුරු දෙන්න"). When answering in Sinhala, use natural spoken **Sinhala Unicode (සිංහල)**—never stiff literary Sinhala or romanized Sinhala."""
 
 PAST_PAPER_SOLVER_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
     [
@@ -192,6 +200,7 @@ PAST_PAPER_SOLVER_PROMPT: ChatPromptTemplate = ChatPromptTemplate.from_messages(
         (
             "human",
             "Past Paper: {filename}\n"
+            "Primary Language of Uploaded Lecture Notes: {source_language}\n"
             "Optional Instructions: {instructions}\n\n"
             "Extracted Questions & Retrieved Lecture Note Context:\n{questions_context}",
         ),
@@ -749,6 +758,43 @@ def _extract_response_text(content: Any) -> str:
     return _extract_chunk_text(content).strip()
 
 
+def detect_source_language(documents: list[Document]) -> str:
+    """Dynamically detect the primary language of retrieved PDF chunks.
+
+    Supports English-medium and Sinhala-medium (as well as Tamil or other)
+    PDFs automatically without hardcoded language assumptions.
+    """
+    sinhala_chars = 0
+    tamil_chars = 0
+    latin_chars = 0
+    total_alpha = 0
+
+    for doc in documents:
+        for ch in doc.page_content or "":
+            code = ord(ch)
+            if 0x0D80 <= code <= 0x0DFF:
+                sinhala_chars += 1
+                total_alpha += 1
+            elif 0x0B80 <= code <= 0x0BFF:
+                tamil_chars += 1
+                total_alpha += 1
+            elif ("A" <= ch <= "Z") or ("a" <= ch <= "z"):
+                latin_chars += 1
+                total_alpha += 1
+            elif ch.isalpha():
+                total_alpha += 1
+
+    if total_alpha == 0:
+        return "the primary language of the uploaded PDFs"
+    if sinhala_chars / total_alpha >= 0.35:
+        return "Sinhala (සිංහල)"
+    if tamil_chars / total_alpha >= 0.35:
+        return "Tamil (தமிழ்)"
+    if latin_chars / total_alpha >= 0.60:
+        return "English"
+    return "the primary language of the retrieved PDF excerpts"
+
+
 def generate_answer(
     question: str,
     context_docs: list[Document],
@@ -770,12 +816,14 @@ def generate_answer(
     chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
     chain = RAG_PROMPT | chat_model
     intent_text = (resolved_intent or "").strip() or cleaned_question
+    source_language = detect_source_language(context_docs)
 
     try:
         response = chain.invoke(
             {
                 "system_prompt": build_system_prompt(custom_rules),
                 "chat_history": format_chat_history(chat_history),
+                "source_language": source_language,
                 "context": context_text,
                 "resolved_intent": intent_text,
                 "question": cleaned_question,
@@ -810,6 +858,7 @@ def stream_answer(
     chat_model = llm if llm is not None else create_chat_model(model_name=model_name)
     chain = RAG_PROMPT | chat_model
     intent_text = (resolved_intent or "").strip() or cleaned_question
+    source_language = detect_source_language(context_docs)
 
     yielded_any = False
     try:
@@ -817,6 +866,7 @@ def stream_answer(
             {
                 "system_prompt": build_system_prompt(custom_rules),
                 "chat_history": format_chat_history(chat_history),
+                "source_language": source_language,
                 "context": context_text,
                 "resolved_intent": intent_text,
                 "question": cleaned_question,
@@ -1107,6 +1157,7 @@ def prepare_past_paper_stream(
         )
 
     sources = format_sources(all_retrieved_docs)
+    source_language = detect_source_language(all_retrieved_docs)
     questions_context = "\n\n====================================\n\n".join(
         per_question_blocks
     )
@@ -1126,6 +1177,7 @@ def prepare_past_paper_stream(
                 {
                     "system_prompt": system_prompt,
                     "filename": filename,
+                    "source_language": source_language,
                     "instructions": cleaned_instructions,
                     "questions_context": questions_context,
                 }
