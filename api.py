@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +20,7 @@ from pydantic import BaseModel, Field
 from src.config import (
     EMBEDDING_MODEL,
     FAST_LLM_MODEL,
+    GOOGLE_API_KEY,
     LLM_MODEL,
     LLM_THINKING_LEVEL,
     TOP_K,
@@ -60,21 +64,99 @@ from src.workspace_manager import (
     update_project_rules,
 )
 
+logger = logging.getLogger(__name__)
+
+DEMO_PROJECT_NAME: str = "Demo: AI & RAG Notes"
+SAMPLE_DEMO_PDF_PATH: Path = (
+    Path(__file__).resolve().parent / "sample_data" / "DocMind_Sample_Notes.pdf"
+)
+
+
+def _parse_cors_origins() -> list[str]:
+    """Parse optional CORS_ORIGINS env var; defaults to ['*'] for Vercel & preview deployments."""
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    if not raw or raw == "*":
+        return ["*"]
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return origins or ["*"]
+
+
+def _seed_demo_project_if_empty() -> None:
+    """Seed a ready-to-use demo project on cold startup when zero projects exist.
+
+    Runs in a daemon background thread and catches all errors so missing API keys
+    or Gemini quota limits never block or crash server startup.
+    """
+    created_project_id: str | None = None
+    try:
+        if list_projects():
+            return
+
+        if not SAMPLE_DEMO_PDF_PATH.is_file():
+            logger.info(
+                "Sample demo PDF not found at %s; skipping auto-seed.",
+                SAMPLE_DEMO_PDF_PATH,
+            )
+            return
+
+        if not (GOOGLE_API_KEY or os.getenv("GOOGLE_API_KEY", "").strip()):
+            logger.warning(
+                "GOOGLE_API_KEY is not configured; skipping demo project auto-seed."
+            )
+            return
+
+        logger.info("No local projects found. Seeding '%s'...", DEMO_PROJECT_NAME)
+        demo_project = create_project(DEMO_PROJECT_NAME)
+        created_project_id = str(demo_project["id"])
+
+        add_pdfs_to_project(
+            created_project_id,
+            [SAMPLE_DEMO_PDF_PATH],
+            embeddings=get_embeddings_client(),
+        )
+        evict_project_cache(created_project_id)
+        logger.info("Seeded demo project '%s' (%s) successfully.", DEMO_PROJECT_NAME, created_project_id)
+    except Exception as exc:
+        logger.warning(
+            "Demo project auto-seed skipped due to error: %s",
+            _friendly_error_message(exc),
+        )
+        # Avoid leaving behind an empty broken demo project if embedding failed
+        if created_project_id:
+            try:
+                proj = get_project(created_project_id)
+                if not proj.get("pdfs"):
+                    delete_project(created_project_id)
+            except Exception:
+                pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Kick off non-blocking demo seeding on startup without delaying readiness."""
+    seed_thread = threading.Thread(
+        target=_seed_demo_project_if_empty,
+        name="docmind-demo-seed",
+        daemon=True,
+    )
+    seed_thread.start()
+    yield
+
+
 app = FastAPI(
     title="DocMind API",
     version="1.0.0",
     description="FastAPI backend for DocMind multi-project PDF RAG assistant.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
-    allow_credentials=True,
+    allow_origins=_parse_cors_origins(),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 # ===== Thread-safe In-Memory Resource Caching =====
@@ -225,10 +307,12 @@ def _friendly_error_message(exc: Exception) -> str:
         or "api key not valid" in lower
         or "invalid api key" in lower
         or "permission_denied" in lower
+        or "did not find google_api_key" in lower
+        or "google_api_key is missing" in lower
     ):
         return (
             "Gemini API authentication failed. "
-            "Please check your GOOGLE_API_KEY in .env."
+            "Please check your GOOGLE_API_KEY in .env or Space secrets."
         )
     if "503" in lower and ("unavailable" in lower or "overloaded" in lower):
         return (
@@ -251,6 +335,12 @@ def _friendly_error_message(exc: Exception) -> str:
 
 
 # ===== Health & Default Rules Endpoints =====
+@app.get("/")
+def root_health_check() -> dict[str, str]:
+    """Root health check for Hugging Face Spaces & load balancers."""
+    return {"status": "ok", "app": "DocMind"}
+
+
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
     """Return service health metadata."""

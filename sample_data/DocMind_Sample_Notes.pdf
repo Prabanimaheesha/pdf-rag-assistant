@@ -1,0 +1,170 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 3956 >>
+stream
+0.05 0.52 0.68 rg 0 774 612 18 re f
+0.05 0.52 0.68 rg BT /F2 9 Tf 52 746 Td (LECTURE MODULE 01  |  FOUNDATIONS OF MODERN AI & LLMS) Tj ET
+0.08 0.11 0.17 rg BT /F2 18 Tf 52 722 Td (Modern Artificial Intelligence & Large Language Models) Tj ET
+0.82 0.86 0.90 RG 1 w 52 710 m 560 710 l S
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 688 Td (1.1 Evolution from Rule-Based AI to Foundation Models) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 52 670 Td (Artificial Intelligence \(AI\) refers to computational systems capable of performing) Tj ET
+BT /F1 10.2 Tf 52 655.8 Td (tasks that typically require human cognition, such as reasoning, language) Tj ET
+BT /F1 10.2 Tf 52 641.5999999999999 Td (understanding, and pattern recognition. Early symbolic AI relied on hand-crafted) Tj ET
+BT /F1 10.2 Tf 52 627.3999999999999 Td (rules, whereas modern Machine Learning \(ML\) learns statistical patterns directly from) Tj ET
+BT /F1 10.2 Tf 52 613.1999999999998 Td (data.) Tj ET
+BT /F1 10.2 Tf 52 594.9999999999998 Td (Deep Learning uses multi-layered artificial neural networks to learn hierarchical) Tj ET
+BT /F1 10.2 Tf 52 580.7999999999997 Td (feature representations. The breakthrough Transformer architecture \(Vaswani et al.,) Tj ET
+BT /F1 10.2 Tf 52 566.5999999999997 Td (2017\) replaced sequential recurrent networks with Self-Attention, enabling parallel) Tj ET
+BT /F1 10.2 Tf 52 552.3999999999996 Td (training on massive corpora and giving rise to Large Language Models \(LLMs\).) Tj ET
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 526.1999999999996 Td (1.2 Core Transformer & LLM Concepts) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 64 508.1999999999996 Td (- Tokenization: Input text is split into subword units called tokens \(roughly 3 to 4) Tj ET
+BT /F1 10.2 Tf 64 493.9999999999996 Td (  characters per English token\) before being mapped to numerical token IDs.) Tj ET
+BT /F1 10.2 Tf 64 475.7999999999996 Td (- Self-Attention Mechanism: Computes relevance weights between every pair of tokens) Tj ET
+BT /F1 10.2 Tf 64 461.5999999999996 Td (  in a sequence so the model captures long-range semantic dependencies.) Tj ET
+BT /F1 10.2 Tf 64 443.39999999999964 Td (- Context Window: The maximum number of tokens \(prompt + retrieved context +) Tj ET
+BT /F1 10.2 Tf 64 429.19999999999965 Td (  generated output\) an LLM can attend to in a single inference pass.) Tj ET
+BT /F1 10.2 Tf 64 410.99999999999966 Td (- Temperature: A decoding hyperparameter controlling output randomness. Low) Tj ET
+BT /F1 10.2 Tf 64 396.79999999999967 Td (  temperature \(0.0 to 0.2\) produces deterministic, factual answers; higher values) Tj ET
+BT /F1 10.2 Tf 64 382.5999999999997 Td (  increase creative diversity.) Tj ET
+BT /F1 10.2 Tf 64 364.3999999999997 Td (- Multimodal Models: Modern foundation models process text, images, scanned) Tj ET
+BT /F1 10.2 Tf 64 350.1999999999997 Td (  documents, and audio natively within a unified representation space.) Tj ET
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 323.9999999999997 Td (1.3 Limitations of Standalone LLMs) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 64 305.9999999999997 Td (- Hallucination: Generating plausible-sounding yet factually incorrect claims when) Tj ET
+BT /F1 10.2 Tf 64 291.7999999999997 Td (  uncertain or lacking authoritative source evidence.) Tj ET
+BT /F1 10.2 Tf 64 273.59999999999974 Td (- Knowledge Cutoff: Parametric weights freeze after pre-training and cannot access) Tj ET
+BT /F1 10.2 Tf 64 259.39999999999975 Td (  private lecture notes, internal documents, or real-time updates.) Tj ET
+BT /F1 10.2 Tf 64 241.19999999999976 Td (- Lack of Traceability: Standalone prompts cannot verify exact document origins or) Tj ET
+BT /F1 10.2 Tf 64 226.99999999999977 Td (  page citations without external grounding.) Tj ET
+0.85 0.88 0.92 RG 0.7 w 52 52 m 560 52 l S
+0.42 0.48 0.56 rg BT /F1 8.5 Tf 52 38 Td (DocMind Study Notes | Modern AI, RAG Systems & Software Engineering) Tj ET
+0.42 0.48 0.56 rg BT /F2 8.5 Tf 508 38 Td (Page 1 of 3) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 3862 >>
+stream
+0.05 0.52 0.68 rg 0 774 612 18 re f
+0.05 0.52 0.68 rg BT /F2 9 Tf 52 746 Td (LECTURE MODULE 02  |  RETRIEVAL-AUGMENTED GENERATION \(RAG\)) Tj ET
+0.08 0.11 0.17 rg BT /F2 18 Tf 52 722 Td (RAG Architecture, Embeddings & Vector Search) Tj ET
+0.82 0.86 0.90 RG 1 w 52 710 m 560 710 l S
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 688 Td (2.1 What is Retrieval-Augmented Generation \(RAG\)?) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 52 670 Td (Retrieval-Augmented Generation \(RAG\) is an architectural pattern that pairs a non-) Tj ET
+BT /F1 10.2 Tf 52 655.8 Td (parametric knowledge store \(such as a vector database of uploaded PDFs\) with a) Tj ET
+BT /F1 10.2 Tf 52 641.5999999999999 Td (generative LLM. Instead of relying solely on memorized parameters, the system) Tj ET
+BT /F1 10.2 Tf 52 627.3999999999999 Td (retrieves relevant source passages at query time and injects them into the prompt so) Tj ET
+BT /F1 10.2 Tf 52 613.1999999999998 Td (answers stay strictly grounded and verifiable.) Tj ET
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 586.9999999999998 Td (2.2 End-to-End RAG Pipeline Stages) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 64 568.9999999999998 Td (- Stage 1 - Document Ingestion: Extract text page-by-page from PDFs \(falling back to) Tj ET
+BT /F1 10.2 Tf 64 554.7999999999997 Td (  Multimodal Vision OCR when encountering scanned image-only pages\).) Tj ET
+BT /F1 10.2 Tf 64 536.5999999999997 Td (- Stage 2 - Chunking: Split long pages into overlapping text chunks \(for example,) Tj ET
+BT /F1 10.2 Tf 64 522.3999999999996 Td (  1000 characters with 200 characters of overlap\) using a recursive splitter so) Tj ET
+BT /F1 10.2 Tf 64 508.19999999999965 Td (  sentences and definitions remain intact across boundaries.) Tj ET
+BT /F1 10.2 Tf 64 489.99999999999966 Td (- Stage 3 - Embedding Generation: Convert each chunk into a dense numerical vector) Tj ET
+BT /F1 10.2 Tf 64 475.79999999999967 Td (  capturing semantic meaning rather than mere keyword overlap.) Tj ET
+BT /F1 10.2 Tf 64 457.5999999999997 Td (- Stage 4 - Vector Indexing \(FAISS\): Store vectors and metadata \(filename, page) Tj ET
+BT /F1 10.2 Tf 64 443.3999999999997 Td (  number\) inside an index like Facebook AI Similarity Search \(FAISS\) for sub-second) Tj ET
+BT /F1 10.2 Tf 64 429.1999999999997 Td (  nearest-neighbor lookup.) Tj ET
+BT /F1 10.2 Tf 64 410.9999999999997 Td (- Stage 5 - Retrieval & Reranking: Embed the user query and fetch the Top-K most) Tj ET
+BT /F1 10.2 Tf 64 396.7999999999997 Td (  similar chunks, optionally applying metadata filtering \(single PDF scope\) or) Tj ET
+BT /F1 10.2 Tf 64 382.59999999999974 Td (  Maximal Marginal Relevance \(MMR\) to maximize topic diversity.) Tj ET
+BT /F1 10.2 Tf 64 364.39999999999975 Td (- Stage 6 - Grounded Generation & Citations: Instruct the LLM to answer strictly) Tj ET
+BT /F1 10.2 Tf 64 350.19999999999976 Td (  from the retrieved context and attach inline [filename, Page X] citations.) Tj ET
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 323.9999999999998 Td (2.3 Similarity Search vs. Maximal Marginal Relevance \(MMR\)) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 64 305.9999999999998 Td (- Top-K Cosine / L2 Similarity Search selects chunks closest to the query vector,) Tj ET
+BT /F1 10.2 Tf 64 291.7999999999998 Td (  which is ideal for focused factual lookup.) Tj ET
+BT /F1 10.2 Tf 64 273.5999999999998 Td (- Maximal Marginal Relevance \(MMR\) balances relevance against redundancy, selecting) Tj ET
+BT /F1 10.2 Tf 64 259.3999999999998 Td (  diverse chunks across multiple pages and documents - ideal for broad exam) Tj ET
+BT /F1 10.2 Tf 64 245.19999999999982 Td (  summaries, mind maps, and large MCQ sets.) Tj ET
+0.85 0.88 0.92 RG 0.7 w 52 52 m 560 52 l S
+0.42 0.48 0.56 rg BT /F1 8.5 Tf 52 38 Td (DocMind Study Notes | Modern AI, RAG Systems & Software Engineering) Tj ET
+0.42 0.48 0.56 rg BT /F2 8.5 Tf 508 38 Td (Page 2 of 3) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 3692 >>
+stream
+0.05 0.52 0.68 rg 0 774 612 18 re f
+0.05 0.52 0.68 rg BT /F2 9 Tf 52 746 Td (LECTURE MODULE 03  |  MODERN FULL-STACK SOFTWARE ENGINEERING) Tj ET
+0.08 0.11 0.17 rg BT /F2 18 Tf 52 722 Td (Software Engineering Basics for AI Applications) Tj ET
+0.82 0.86 0.90 RG 1 w 52 710 m 560 710 l S
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 688 Td (3.1 Client-Server Architecture & RESTful APIs) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 52 670 Td (Modern AI web applications separate the presentation layer \(Single-Page Application) Tj ET
+BT /F1 10.2 Tf 52 655.8 Td (frontend in React\) from the domain and inference backend \(FastAPI\). Communication) Tj ET
+BT /F1 10.2 Tf 52 641.5999999999999 Td (occurs over HTTP using JSON payloads for CRUD operations \(GET, POST, PATCH, DELETE\)) Tj ET
+BT /F1 10.2 Tf 52 627.3999999999999 Td (and clear status codes \(200 OK, 201 Created, 400 Bad Request, 404 Not Found, 409) Tj ET
+BT /F1 10.2 Tf 52 613.1999999999998 Td (Conflict, 429 Too Many Requests\).) Tj ET
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 586.9999999999998 Td (3.2 Streaming & Real-Time Perceived Latency) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 64 568.9999999999998 Td (- Server-Sent Events \(SSE\): A lightweight unidirectional HTTP streaming protocol) Tj ET
+BT /F1 10.2 Tf 64 554.7999999999997 Td (  \(text/event-stream\) ideal for streaming LLM tokens incrementally from server to) Tj ET
+BT /F1 10.2 Tf 64 540.5999999999997 Td (  browser as they are generated.) Tj ET
+BT /F1 10.2 Tf 64 522.3999999999996 Td (- AbortController & Graceful Cancellation: Allows clients to cancel in-flight) Tj ET
+BT /F1 10.2 Tf 64 508.19999999999965 Td (  streaming requests immediately \(Stop Generating\) while cleaning up server) Tj ET
+BT /F1 10.2 Tf 64 493.99999999999966 Td (  generators safely.) Tj ET
+BT /F1 10.2 Tf 64 475.79999999999967 Td (- Resource Caching: Caching embedding clients, LLM clients, and loaded FAISS indexes) Tj ET
+BT /F1 10.2 Tf 64 461.5999999999997 Td (  in memory avoids redundant disk I/O and minimizes time-to-first-token \(TTFT\).) Tj ET
+0.06 0.36 0.50 rg BT /F2 12.5 Tf 52 435.3999999999997 Td (3.3 Security, Isolation & Production Deployment Hygiene) Tj ET
+0.14 0.18 0.24 rg
+BT /F1 10.2 Tf 64 417.3999999999997 Td (- Environment Variable Separation: Never hardcode API keys in source control; load) Tj ET
+BT /F1 10.2 Tf 64 403.1999999999997 Td (  secrets from .env locally or platform secret managers in production, and ship a) Tj ET
+BT /F1 10.2 Tf 64 388.9999999999997 Td (  safe .env.example template.) Tj ET
+BT /F1 10.2 Tf 64 370.7999999999997 Td (- Path Traversal Protection: Validate user-supplied filenames and resolve canonical) Tj ET
+BT /F1 10.2 Tf 64 356.59999999999974 Td (  paths strictly within allowed storage directories before serving files.) Tj ET
+BT /F1 10.2 Tf 64 338.39999999999975 Td (- CORS Configuration: Cross-Origin Resource Sharing \(CORS\) headers explicitly permit) Tj ET
+BT /F1 10.2 Tf 64 324.19999999999976 Td (  a frontend hosted on Vercel to communicate safely with a containerized FastAPI) Tj ET
+BT /F1 10.2 Tf 64 309.9999999999998 Td (  backend hosted on Docker/Hugging Face Spaces.) Tj ET
+BT /F1 10.2 Tf 64 291.7999999999998 Td (- Containerization with Docker: Packaging Python runtimes, dependencies, and non-) Tj ET
+BT /F1 10.2 Tf 64 277.5999999999998 Td (  root execution permissions into a Dockerfile ensures reproducible deployments) Tj ET
+BT /F1 10.2 Tf 64 263.3999999999998 Td (  across local machines and cloud environments.) Tj ET
+0.85 0.88 0.92 RG 0.7 w 52 52 m 560 52 l S
+0.42 0.48 0.56 rg BT /F1 8.5 Tf 52 38 Td (DocMind Study Notes | Modern AI, RAG Systems & Software Engineering) Tj ET
+0.42 0.48 0.56 rg BT /F2 8.5 Tf 508 38 Td (Page 3 of 3) Tj ET
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000133 00000 n 
+0000000203 00000 n 
+0000000278 00000 n 
+0000000414 00000 n 
+0000004421 00000 n 
+0000004557 00000 n 
+0000008470 00000 n 
+0000008607 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+12351
+%%EOF

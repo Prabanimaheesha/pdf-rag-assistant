@@ -7,10 +7,13 @@ retrieval, and storage settings.
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 # Resolve project root and load environment variables from `.env`
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
@@ -19,12 +22,12 @@ load_dotenv()
 
 
 def _load_google_api_key() -> str:
-    """Return the configured Google API key or raise a clear configuration error."""
+    """Return the configured Google API key (empty string if unset so servers can boot cleanly)."""
     api_key = os.getenv("GOOGLE_API_KEY", "").strip()
     if not api_key:
-        raise ValueError(
-            "GOOGLE_API_KEY is missing or empty. "
-            "Please set GOOGLE_API_KEY in your .env file before running the application."
+        logger.warning(
+            "GOOGLE_API_KEY is missing or empty. Set GOOGLE_API_KEY in .env "
+            "or environment secrets before uploading PDFs or querying Gemini."
         )
     return api_key
 

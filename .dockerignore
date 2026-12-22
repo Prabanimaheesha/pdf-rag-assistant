@@ -1,0 +1,27 @@
+# Frontend (deployed separately on Vercel)
+frontend/
+
+# Local virtual environments & secrets
+venv/
+.venv/
+.env
+.env.*
+
+# Version control & local user data
+.git/
+.gitignore
+projects/
+vectorstore/
+
+# Python caches & logs
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+*.log
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
