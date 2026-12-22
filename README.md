@@ -4,7 +4,7 @@
 
 # DocMind
 
-### AI-Powered LMS & Grounded Multi-PDF Study Assistant
+### AI-Powered LMS & PDF Study Assistant
 
 *Turn lecture PDFs, scanned notes, and past papers into an interactive, citation-backed study workspace in English and Sinhala.*
 
@@ -22,8 +22,6 @@
 <p>
   <a href="#live-demo"><strong>Live Demo</strong> <sub>(Coming Soon · Vercel)</sub></a>
   &nbsp;&middot;&nbsp;
-  <a href="#visual-showcase"><strong>Showcase</strong></a>
-  &nbsp;&middot;&nbsp;
   <a href="#system-architecture"><strong>Architecture</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="#developer-details--setup"><strong>Local Setup</strong></a>
@@ -37,65 +35,54 @@
 
 ## Visual Showcase
 
-### Grounded Q&A with Clickable Side PDF Viewer
-<div align="center">
-  <img src="docs/screenshots/Gemini_Generated_Image_3af4845c2386e773%20(3).jpeg" alt="DocMind Split-Screen Grounded Q&A and Side PDF Viewer" width="100%" />
-  <p><em>Every claim cites exact lecture pages as clickable pills that jump straight to the source inside a resizable NotebookLM-style PDF viewer.</em></p>
-</div>
+### 1. Multi-Project LMS Study Dashboard
+<img src="docs/screenshots/01-lms-dashboard.jpeg" alt="Multi-Project LMS Study Dashboard" width="100%" />
 
-### Multi-Project LMS Study Dashboard
-<div align="center">
-  <img src="docs/screenshots/Gemini_Generated_Image_3af4845c2386e773%20(1).jpeg" alt="DocMind Project Home Dashboard" width="100%" />
-  <p><em>Isolated subject workspaces with one-click study chips (Exam Cheat Sheet, Practice MCQs, Visual Mind Map), source filtering, and multi-chat history.</em></p>
-</div>
-
-### Feature Highlights
-
-<table>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/Gemini_Generated_Image_3af4845c2386e773%20(2).jpeg" alt="Interactive Active-Recall MCQ Mode" width="100%" />
-      <p><strong>Interactive Active-Recall MCQs</strong><br /><sub>Clickable A–D quiz cards with instant feedback, live scoring, page citations, and targeted mistake review.</sub></p>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/Gemini_Generated_Image_1ca8f096fab16e8d.jpeg" alt="Bilingual English and Sinhala Voice Input" width="100%" />
-      <p><strong>Bilingual English &amp; Sinhala Voice Input</strong><br /><sub>Free browser Web Speech API mic with live transcription and one-click switching between <code>EN</code> and <code>සිං</code>.</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/Gemini_Generated_Image_3af4845c2386e773%20(4).jpeg" alt="Two-Layer Tutor Rules Modal" width="100%" />
-      <p><strong>Two-Layer Per-Project Tutor Rules</strong><br /><sub>Non-negotiable anti-hallucination grounding paired with customizable tone, language, and exam-format presets.</sub></p>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/Gemini_Generated_Image_3af4845c2386e773.jpeg" alt="Create Isolated Subject Project Modal" width="100%" />
-      <p><strong>Isolated Subject Workspaces</strong><br /><sub>Organize courses into dedicated projects—each with its own PDF library, FAISS index, rules, and chat threads.</sub></p>
-    </td>
-  </tr>
-</table>
+Organize courses into isolated subject workspaces with one-click study chips (`Exam Cheat Sheet`, `10 Practice MCQs`, `Key Definitions`, `Key Exam Topics`, `Visual Mind Map`), single-PDF search/filtering, and persistent multi-chat history.
 
 ---
 
-## Key Features
+### 2. Two-Layer Tutor Rules
+<img src="docs/screenshots/02-tutor-rules.jpeg" alt="Two-Layer Tutor Rules" width="100%" />
 
-### Grounded Multi-PDF RAG & Clickable Side PDF Viewer
-- **Strict Anti-Hallucination Grounding:** Answers, summaries, MCQs, and past paper solutions come strictly from the active project's PDFs—out-of-scope questions are refused cleanly instead of guessed.
-- **Interactive Page Citations & Side PDF Viewer:** Inline single/multi-page pills (e.g., `[Lecture_04.pdf, p. 12]`) open a resizable split-pane PDF viewer jumped directly to the exact page.
-- **Single-PDF Focus Mode:** Query across an entire course library or click any individual lecture PDF in the sidebar to restrict retrieval via metadata filtering.
+Non-negotiable academic PDF grounding stays locked at all times to prevent hallucinations, while per-project custom rules let you tailor tone, language defaults, and exam-format presets for each subject.
 
-### Multimodal Scanned Notes & Past Paper Solver
-- **Scanned Lecture Notes Transcription:** Automatically detects image-only PDFs during ingestion and falls back to **Gemini Multimodal Vision** to transcribe slides while preserving exact page numbers.
-- **Dedicated Past Paper Solver (Multi-Query RAG):** Upload a text PDF, scanned exam, or photo (`.pdf`, `.png`, `.jpg`, `.webp`) with optional instructions (e.g., *"Only Q1 & Q2"* or *"Answer in Sinhala"*). DocMind extracts each question, retrieves supporting lecture chunks per question without polluting the FAISS index, and streams an exam-ready guide.
+---
 
-### Bilingual English/Sinhala Voice & Tutor Rules
-- **Natural Bilingual Tutoring:** Responds fluently in clear English or natural spoken Sinhala (`සිංහල`)—including romanized Singlish prompts—while preserving technical terminology and enforcing a **Source-Document Language Policy** for exam outputs.
-- **Native Browser Voice Input (`EN` / `සිං`):** Zero-cost Web Speech API microphone built into the composer with real-time transcription (`en-US` & `si-LK`).
-- **Two-Layer Tutor Rules:** Hardcoded academic grounding stays locked while students customize teaching style, bullet density, or default language per project.
+### 3. Project & Workspace Creation
+<img src="docs/screenshots/03-create-project.jpeg" alt="Project and Workspace Creation" width="100%" />
 
-### Active Recall MCQs & Mermaid Visual Mind Maps
-- **Interactive Quiz Cards:** Automatically upgrades MCQ outputs into interactive cards with A–D selection, hidden explanations until answered, live `Score: X / N`, MMR diversity across PDFs (up to 30 questions), and a **`Review Mistakes (N)`** follow-up action.
-- **Mermaid.js Mind Maps & Flowcharts:** Generates grounded visual diagrams inside a dark-themed viewer with zoom, fullscreen modal, raw code toggle, SVG download, and safe error fallback.
-- **Streaming & Clean Exports:** Token-by-token SSE streaming with **Stop Generating**, one-click study action chips, raw Markdown (`.md`) download, and print-ready **Export as PDF** supporting full Sinhala Unicode glyph shaping and rendered diagrams.
+Spin up dedicated subject folders in seconds—keeping each course's uploaded PDFs, FAISS vector index, tutor rules, and conversation threads cleanly isolated from one another.
+
+---
+
+### 4. Bilingual English & Sinhala Voice Input
+<img src="docs/screenshots/04-bilingual-voice.jpeg" alt="Bilingual English and Sinhala Voice Input" width="100%" />
+
+Ask questions hands-free with built-in browser Web Speech API voice input supporting live transcription and one-click switching between English (`en-US`) and Sinhala (`si-LK`).
+
+---
+
+### 5. Interactive Active-Recall MCQs
+<img src="docs/screenshots/05-interactive-mcq.jpeg" alt="Interactive Active-Recall MCQs" width="100%" />
+
+Generated quizzes automatically upgrade into clickable A–D active-recall cards with instant green/rose feedback, hidden-until-answered explanations, live score tracking, and clickable page citation pills.
+
+---
+
+### 6. Grounded Q&A with Clickable Side PDF Viewer
+<img src="docs/screenshots/06-side-pdf-viewer.jpeg" alt="Grounded Q&A with Clickable Side PDF Viewer" width="100%" />
+
+Every grounded claim displays interactive inline page citations (e.g., `p. 12`) that open the resizable NotebookLM-style split-pane PDF viewer and jump straight to the exact source page for instant verification.
+
+---
+
+## Key Capabilities
+
+- **Grounded Multi-PDF RAG & Side PDF Viewer:** Strict anti-hallucination retrieval across all course PDFs or a single focused document, paired with clickable page-level citation pills.
+- **Multimodal Scanned Notes & Past Paper Solver:** Automatic **Gemini Vision** fallback transcribes scanned/image-only lecture PDFs with page boundaries intact, while the dedicated **Past Paper Solver** answers uploaded exam PDFs/photos via multi-query RAG without polluting your FAISS index.
+- **Bilingual Tutoring & Voice (`EN` / `සිං`):** Fluent English, natural spoken Sinhala (`සිංහල`), and romanized Singlish support with Source-Document Language Policy, native voice input, and two-layer Tutor Rules.
+- **Active Recall, Mermaid Mind Maps & Exports:** Interactive MCQ cards (up to 30 questions with MMR diversity and `Review Mistakes`), zoomable Mermaid.js mind maps/flowcharts, SSE token streaming with Stop Generating, and Sinhala-safe PDF/Markdown exports.
 
 ---
 
@@ -147,7 +134,7 @@ flowchart LR
 | **Frontend UI** | React 19, Vite 6, Tailwind CSS v4, `lucide-react`, `react-markdown`, `remark-gfm`, Mermaid.js 13, Web Speech API |
 | **Backend API** | FastAPI, Uvicorn (SSE Streaming), Pydantic, `python-multipart` |
 | **AI & RAG Pipeline** | LangChain (`langchain-core`, `langchain-community`, `langchain-google-genai`), FAISS (`faiss-cpu`), Google Gemini (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-embedding-001`), `pypdf` |
-| **Workspace & Prototype** | Local Project-Isolated FAISS + JSON Chat Persistence, Dockerfile, Legacy Streamlit UI (`app.py`) |
+| **Storage & Tooling** | Local Project-Isolated FAISS + JSON Chat Persistence, Dockerfile, Legacy Streamlit UI (`app.py`) |
 
 ---
 
@@ -166,7 +153,7 @@ pdf-rag-assistant/
 ├── requirements.txt            # Python dependencies
 ├── .env.example                # Environment variable template
 ├── docs/
-│   └── screenshots/            # Showcase screenshots for documentation
+│   └── screenshots/            # Full-width showcase screenshots
 ├── src/
 │   ├── config.py               # Central model, chunking, retrieval & env configuration
 │   ├── ingest.py               # PDF loader, scanned-PDF Gemini Vision fallback & FAISS builder
@@ -255,7 +242,7 @@ Open **http://localhost:5173** in your browser *(Chrome or Edge recommended for 
 
 ## Live Demo
 
-> **Deployment Status:** Live frontend deployment on **Vercel** + hosted FastAPI backend is **Coming Soon**. Stay tuned or run DocMind locally in under 2 minutes using the setup guide above.
+> **Deployment Status:** Live frontend deployment on **Vercel** + hosted FastAPI backend is **Coming Soon**. You can run DocMind locally in under 2 minutes using the setup guide above.
 
 ---
 
