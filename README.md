@@ -242,8 +242,7 @@ Open **http://localhost:5173** in your browser *(Chrome or Edge recommended for 
 
 ## Live Demo
 
-> **Deployment Status:** Live frontend deployment on **Vercel** + hosted FastAPI backend is 🚀 Live Demo= pdf-rag-assistant-ivory.vercel.app
-. You can run DocMind locally in under 2 minutes using the setup guide above.
+> > **Live Demo:** [🚀 Try DocMind Live on Vercel](https://pdf-rag-assistant-ivory.vercel.app) — Deployed as a standalone web app on Vercel. You can also run the full local FastAPI + FAISS setup in under 2 minutes using the guide above.
 
 ---
 
