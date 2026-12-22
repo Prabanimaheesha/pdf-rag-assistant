@@ -1,7 +1,30 @@
 {
+  "headers": [
+    {
+      "source": "/sample/(.*)\\.pdf",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/pdf"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "inline"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/api/(.*)",
+      "destination": "/api/$1"
+    },
+    {
+      "source": "/sample/(.*)",
+      "destination": "/sample/$1"
+    },
+    {
+      "source": "/((?!api/|sample/|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]

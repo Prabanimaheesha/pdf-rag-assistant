@@ -1,9 +1,17 @@
 /**
- * DocMind FastAPI & SSE Streaming API Client (Multi-Chat Projects)
+ * DocMind API Client (Multi-Chat Projects)
+ *
+ * Routing mode:
+ *  - Local dev (`import.meta.env.DEV`) OR explicit `VITE_API_BASE_URL` -> FastAPI backend
+ *  - Production without `VITE_API_BASE_URL` (Vercel Free Tier) -> Vercel Standalone Adapter
  */
+
+import * as standaloneApi from './vercelStandaloneApi';
 
 const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const API_BASE = `${API_ORIGIN}/api`;
+
+export const IS_VERCEL_STANDALONE = !import.meta.env.DEV && !API_ORIGIN;
 
 export function sanitizeErrorMessage(rawMessage, fallback = 'An unexpected error occurred.') {
   const text = typeof rawMessage === 'string' ? rawMessage.trim() : '';
@@ -19,14 +27,18 @@ export function sanitizeErrorMessage(rawMessage, fallback = 'An unexpected error
     lower.includes('generate_content_free_tier_requests') ||
     lower.includes('exceeded your current quota')
   ) {
-    return 'Gemini API daily quota reached (429). Please wait for the quota to reset or update your API key in .env.';
+    return IS_VERCEL_STANDALONE
+      ? 'Gemini API daily quota reached (429). Please wait for the quota to reset or update GOOGLE_API_KEY in Vercel Environment Variables.'
+      : 'Gemini API daily quota reached (429). Please wait for the quota to reset or update your API key in .env.';
   }
   if (
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
     lower.includes('invalid api key')
   ) {
-    return 'Gemini API authentication failed. Please check your GOOGLE_API_KEY in .env.';
+    return IS_VERCEL_STANDALONE
+      ? 'Gemini API authentication failed. Please check GOOGLE_API_KEY in Vercel Environment Variables.'
+      : 'Gemini API authentication failed. Please check your GOOGLE_API_KEY in .env.';
   }
   return text;
 }
@@ -44,12 +56,13 @@ async function parseError(response, fallback) {
     // Ignore non-JSON error responses
   }
   if (response.status === 429) {
-    return 'Gemini API daily quota reached (429). Please wait for the quota to reset or update your API key in .env.';
+    return sanitizeErrorMessage('429', fallback);
   }
   return fallback;
 }
 
 export async function listProjects() {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.listProjects();
   const res = await fetch(`${API_BASE}/projects`);
   if (!res.ok) {
     throw new Error(await parseError(res, 'Could not load projects.'));
@@ -58,6 +71,7 @@ export async function listProjects() {
 }
 
 export async function createProject(name) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.createProject(name);
   const res = await fetch(`${API_BASE}/projects`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -70,6 +84,7 @@ export async function createProject(name) {
 }
 
 export async function renameProject(projectId, name) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.renameProject(projectId, name);
   const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -82,6 +97,7 @@ export async function renameProject(projectId, name) {
 }
 
 export async function deleteProject(projectId) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.deleteProject(projectId);
   const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}`, {
     method: 'DELETE',
   });
@@ -92,6 +108,7 @@ export async function deleteProject(projectId) {
 }
 
 export async function getDefaultRules() {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.getDefaultRules();
   const res = await fetch(`${API_BASE}/rules/default`);
   if (!res.ok) {
     throw new Error(await parseError(res, 'Could not load default rules.'));
@@ -100,6 +117,7 @@ export async function getDefaultRules() {
 }
 
 export async function updateProjectRules(projectId, customRules) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.updateProjectRules(projectId, customRules);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/rules`,
     {
@@ -115,6 +133,7 @@ export async function updateProjectRules(projectId, customRules) {
 }
 
 export async function uploadProjectPdfs(projectId, files) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.uploadProjectPdfs(projectId, files);
   const formData = new FormData();
   for (const file of files) {
     formData.append('files', file);
@@ -134,6 +153,7 @@ export async function uploadProjectPdfs(projectId, files) {
 }
 
 export async function removeProjectPdf(projectId, filename) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.removeProjectPdf(projectId, filename);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/pdfs/${encodeURIComponent(filename)}`,
     {
@@ -147,12 +167,18 @@ export async function removeProjectPdf(projectId, filename) {
 }
 
 export function getProjectPdfUrl(projectId, filename, page = 1) {
+  if (IS_VERCEL_STANDALONE) {
+    return standaloneApi.getProjectPdfUrl(projectId, filename, page);
+  }
   const base = `${API_BASE}/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(filename)}`;
   const targetPage = Math.max(1, Number(page) || 1);
   return `${base}#page=${targetPage}`;
 }
 
 export async function checkProjectPdfAvailable(projectId, filename) {
+  if (IS_VERCEL_STANDALONE) {
+    return standaloneApi.checkProjectPdfAvailable(projectId, filename);
+  }
   const url = `${API_BASE}/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(filename)}`;
   try {
     const res = await fetch(url, { method: 'HEAD' });
@@ -164,6 +190,7 @@ export async function checkProjectPdfAvailable(projectId, filename) {
 
 // ===== Multi-Chat Thread Endpoints =====
 export async function listChats(projectId) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.listChats(projectId);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats`
   );
@@ -174,6 +201,7 @@ export async function listChats(projectId) {
 }
 
 export async function createChat(projectId, title = 'New Chat') {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.createChat(projectId, title);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats`,
     {
@@ -189,6 +217,7 @@ export async function createChat(projectId, title = 'New Chat') {
 }
 
 export async function getChat(projectId, chatId) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.getChat(projectId, chatId);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`
   );
@@ -199,6 +228,7 @@ export async function getChat(projectId, chatId) {
 }
 
 export async function renameChat(projectId, chatId, title) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.renameChat(projectId, chatId, title);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`,
     {
@@ -214,6 +244,7 @@ export async function renameChat(projectId, chatId, title) {
 }
 
 export async function deleteChat(projectId, chatId) {
+  if (IS_VERCEL_STANDALONE) return standaloneApi.deleteChat(projectId, chatId);
   const res = await fetch(
     `${API_BASE}/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`,
     {
@@ -308,6 +339,18 @@ export async function streamChatMessage(
   question,
   { selectedPdf = null, onToken, onSources, onTitle, onDone, onError, signal } = {}
 ) {
+  if (IS_VERCEL_STANDALONE) {
+    return standaloneApi.streamChatMessage(projectId, chatId, question, {
+      selectedPdf,
+      onToken,
+      onSources,
+      onTitle,
+      onDone,
+      onError: (msg) => onError?.(sanitizeErrorMessage(msg, 'An error occurred while generating the answer.')),
+      signal,
+    });
+  }
+
   const payload = { question };
   if (selectedPdf) {
     payload.selected_pdf = selectedPdf;
@@ -344,6 +387,24 @@ export async function streamSolvePastPaperInChat(
   instructions = '',
   { onStatus, onToken, onSources, onTitle, onDone, onError, signal } = {}
 ) {
+  if (IS_VERCEL_STANDALONE) {
+    return standaloneApi.streamSolvePastPaperInChat(
+      projectId,
+      chatId,
+      file,
+      instructions,
+      {
+        onStatus,
+        onToken,
+        onSources,
+        onTitle,
+        onDone,
+        onError: (msg) => onError?.(sanitizeErrorMessage(msg, 'Could not solve the past paper right now.')),
+        signal,
+      }
+    );
+  }
+
   const formData = new FormData();
   formData.append('file', file);
   formData.append('instructions', instructions || '');
